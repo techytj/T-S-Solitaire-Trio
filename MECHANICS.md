@@ -128,10 +128,20 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 - Per-game levels: every game has its own XP and level (same curve), shown on its home card and in the win box; the player level is still the total.
 - Daily event: 3 stages (Easy/Medium/Hard), 12 event names, trophy on completion.
 - Month badges: Bronze 10, Silver 20, Gold every day of perfect days (5/5 challenges).
-- 42 achievements: 10 per game + 12 daily/global (`progress.rs:291-334`). Thresholds include
+- 52 awards (`progress.rs` `ACHIEVEMENTS`): 12 per game + 16 Challenges/Events/Global. Thresholds include
   Klondike under 180 s, 120 moves or fewer, 1,000 points; Pyramid under 120 s, 900 points;
   TriPeaks streak 10 and 15, 5+ stock cards left, under 90 s, 8,000 points; 7-day daily streak,
   30 crowns, 10 events, level 10 and 25, 100 wins.
+- Awards modelled on the APK's Awards: 10/50/100-win count awards per game; skill awards tracked move by move
+  (`feats.rs`): Klondike J-Q-K of one suit to a foundation back to back, Pyramid 3+ cards removed in a row
+  from the stock/waste only, TriPeaks a board won with the three peak tips as the last three cards;
+  25 Easy / 25 Medium / 10 Expert daily challenges (Grandmaster counts as Expert); played 10 daily events.
+  Each award has points (5-50, `Achievement::points`, 1,245 in all), a progress count for counting
+  awards (`Achievement::progress`) and a past-tense text once earned (`earned_desc`).
+- Awards screen (`screens.rs achievements_body`): awards and points earned with a bar; tabs All, Klondike,
+  Pyramid, TriPeaks, Challenges, Events, Global; each card shows a medallion in its group's colour with a gold
+  rim when earned (grey with a lock until then), points pill, and "Earned <date>", a progress bar "n/N" or
+  "Incomplete". Earning one shows the toast "Award won!" with name and points.
 - Daily deals are meant to be fun: every challenge and event stage deals on Easy rules
   (`Tier::rules`), and `Game::new_winnable` only accepts a deal a casual player wins by taking the
   obvious move each turn (`casual_win` in each game; Klondike follows the Hint, Pyramid takes any King
@@ -152,7 +162,7 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 Home: header (Menu, Rewards count beside it from 760 px wide, the T&S logo centred, player level ball), then tiles: one per game (original
 illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
 and small tiles for Daily challenges, Today's event and Rewards. 3 columns at 720 px and wider, else 2.
-Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
+Dialogs: Menu, Settings, Stats, Awards, Calendar, Win, No more moves, New game (`app.rs:139-150`).
 Menu: a full-height side panel that slides in from the left (0.22 s ease-out), modelled on the layout of the APK's
 home "burger" menu: level medallion and title on top, then grouped rows (GAMES: Klondike/Pyramid/TriPeaks with
 gold-rimmed round medallions in each game's colour; DAILY: Daily challenges, Rewards, Statistics; OPTIONS:

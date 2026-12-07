@@ -276,6 +276,8 @@ pub struct Finish {
     pub peaks_cleared: u32,
     pub stock_left: usize,
     pub score_before_bonus: i32,
+    /// skill feats seen during the game (skill awards)
+    pub feats: crate::feats::Feats,
 }
 
 pub fn goal_met(goal: Goal, f: &Finish) -> bool {
@@ -305,6 +307,109 @@ fn won(p: &Progress, g: GameKind) -> u32 {
 }
 fn fin(f: Option<&Finish>, g: GameKind) -> Option<&Finish> {
     f.filter(|f| f.game == g)
+}
+
+/// Award groups, as in the APK's Awards screen (one tab per game, then Challenges,
+/// Events and Global).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AwardCat {
+    Game(GameKind),
+    Challenges,
+    Events,
+    Global,
+}
+
+impl Achievement {
+    pub fn category(&self) -> AwardCat {
+        match self.game {
+            Some(g) => AwardCat::Game(g),
+            None if self.id.starts_with("d_") || self.id.starts_with("c_") => AwardCat::Challenges,
+            None if self.id.starts_with("e_") => AwardCat::Events,
+            None => AwardCat::Global,
+        }
+    }
+
+    /// Award points (the APK shows a points value on every award).
+    pub fn points(&self) -> u32 {
+        let id = self.id;
+        match id {
+            "d_first" | "k_first" | "p_first" | "t_first" => 5,
+            "l_25" | "g_100" | "d_gold" | "k_100" | "p_100" | "t_100" => 50,
+            "e_10" | "c_exp10" => 40,
+            "k_hard" | "p_hard" | "t_hard" | "t_s15" | "k_royal" | "p_stock" | "t_tips" | "d_week" | "c_med25" => 30,
+            "k_50" | "p_50" | "t_50" | "d_30" => 25,
+            "k_medium" | "p_medium" | "t_s10" | "t_spare" | "d_trio" | "e_first" | "g_all" => 15,
+            "k_10" | "p_10" | "t_10" => 10,
+            _ => 20,
+        }
+    }
+
+    /// The description once earned, in the past tense ("Win 10 games" -> "Won 10 games").
+    pub fn earned_desc(&self) -> String {
+        const VERBS: [(&str, &str); 9] = [("Win ", "Won "), ("Clear ", "Cleared "), ("Score ", "Scored "), ("Complete ", "Completed "), ("Earn ", "Earned "), ("Reach ", "Reached "), ("Finish ", "Finished "), ("Remove ", "Removed "), ("Play ", "Played ")];
+        for (a, b) in VERBS {
+            if let Some(rest) = self.desc.strip_prefix(a) {
+                return format!("{b}{rest}");
+            }
+        }
+        self.desc.to_string()
+    }
+
+    /// Progress toward a counting award: (have, need). None for one-game feats.
+    pub fn progress(&self, p: &Progress, today: Date) -> Option<(u32, u32)> {
+        let wins = |g| won(p, g);
+        let all: u32 = GameKind::ALL.iter().map(|&g| won(p, g)).sum();
+        let (have, need) = match self.id {
+            "k_10" => (wins(Klondike), 10),
+            "k_50" => (wins(Klondike), 50),
+            "k_100" => (wins(Klondike), 100),
+            "k_streak" => (p.stats(Klondike).best_streak, 3),
+            "p_10" => (wins(Pyramid), 10),
+            "p_50" => (wins(Pyramid), 50),
+            "p_100" => (wins(Pyramid), 100),
+            "p_streak" => (p.stats(Pyramid).best_streak, 3),
+            "t_10" => (wins(Tripeaks), 10),
+            "t_50" => (wins(Tripeaks), 50),
+            "t_100" => (wins(Tripeaks), 100),
+            "d_week" => (p.daily_streak(today), 7),
+            "d_30" => (p.crown_count() as u32, 30),
+            "c_easy25" => (p.challenges_by_tier(crate::season::Tier::Easy), 25),
+            "c_med25" => (p.challenges_by_tier(crate::season::Tier::Medium), 25),
+            "c_exp10" => (p.challenges_by_tier(crate::season::Tier::Expert), 10),
+            "e_10" => (p.event_trophies, 10),
+            "e_play10" => (p.events_played(), 10),
+            "g_all" => (GameKind::ALL.iter().filter(|&&g| won(p, g) > 0).count() as u32, 3),
+            "l_10" => (p.level().level, 10),
+            "l_25" => (p.level().level, 25),
+            "g_100" => (all, 100),
+            _ => return None,
+        };
+        Some((have.min(need), need))
+    }
+}
+
+impl Progress {
+    /// Daily challenges completed at this tier (Expert also counts Grandmaster).
+    pub fn challenges_by_tier(&self, tier: crate::season::Tier) -> u32 {
+        use crate::season::{ObjKind, Tier};
+        let mut n = 0;
+        for (date, done) in &self.challenges {
+            let day = crate::season::challenges_for(date);
+            for &slot in done.keys() {
+                if let Some(ObjKind::Challenge(t)) = day.get(slot as usize).map(|c| c.kind) {
+                    let t = if t == Tier::Grandmaster { Tier::Expert } else { t };
+                    if t == tier {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+    /// Days on which at least one event stage was finished.
+    pub fn events_played(&self) -> u32 {
+        self.events.values().filter(|&&s| s >= 1).count() as u32
+    }
 }
 
 use GameKind::*;
@@ -339,6 +444,16 @@ pub static ACHIEVEMENTS: &[Achievement] = &[
     Achievement { id: "t_hard", game: Some(Tripeaks), name: "Sheer Face", desc: "Win TriPeaks on Hard", test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.difficulty == Difficulty::Hard) },
     Achievement { id: "t_noundo", game: Some(Tripeaks), name: "Free Solo", desc: "Win TriPeaks without Undo", test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && !f.used_undo) },
     Achievement { id: "t_score", game: Some(Tripeaks), name: "Gold Rush", desc: "Score 8,000 points in TriPeaks", test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.final_score >= 8000) },
+    Achievement { id: "k_100", game: Some(Klondike), name: "Klondike Master", desc: "Win 100 games of Klondike", test: |p, _, _| won(p, Klondike) >= 100 },
+    Achievement { id: "k_royal", game: Some(Klondike), name: "Royal Procession", desc: "Play the Jack, Queen and King of one suit to a foundation back to back", test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.feats.royal) },
+    Achievement { id: "p_100", game: Some(Pyramid), name: "Eternal Pyramid", desc: "Clear 100 pyramids", test: |p, _, _| won(p, Pyramid) >= 100 },
+    Achievement { id: "p_stock", game: Some(Pyramid), name: "Off the Deck", desc: "Remove 3 cards in a row using only the stock and waste", test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.feats.best_stock_run >= 3) },
+    Achievement { id: "t_100", game: Some(Tripeaks), name: "Peak Bagger", desc: "Clear 100 TriPeaks boards", test: |p, _, _| won(p, Tripeaks) >= 100 },
+    Achievement { id: "t_tips", game: Some(Tripeaks), name: "Summit Finale", desc: "Clear a board with the three peak tips as your last three cards", test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.feats.tips_last()) },
+    Achievement { id: "c_easy25", game: None, name: "Easy Does It", desc: "Complete 25 Easy challenges", test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Easy) >= 25 },
+    Achievement { id: "c_med25", game: None, name: "Middle Ground", desc: "Complete 25 Medium challenges", test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Medium) >= 25 },
+    Achievement { id: "c_exp10", game: None, name: "Expert Mind", desc: "Complete 10 Expert challenges", test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Expert) >= 10 },
+    Achievement { id: "e_play10", game: None, name: "Regular", desc: "Play in 10 daily events", test: |p, _, _| p.events_played() >= 10 },
     Achievement { id: "d_first", game: None, name: "Daily Ritual", desc: "Complete a daily challenge", test: |p, _, _| p.crown_count() >= 1 },
     Achievement { id: "d_trio", game: None, name: "Perfect Day", desc: "Complete all three challenges in one day", test: |p, _, _| p.challenges.values().any(|d| d.len() >= crate::season::CHALLENGES_PER_DAY) || p.daily.values().any(|d| d.len() >= 3) },
     Achievement { id: "d_week", game: None, name: "Devoted", desc: "Complete challenges 7 days in a row", test: |p, _, today| p.daily_streak(today) >= 7 },
@@ -383,6 +498,6 @@ mod tests {
         assert_eq!(Date::from_days(d.days()), d);
         assert_eq!(d.add_days(-6).key(), "2026-11-30");
         assert_eq!(Date { y: 2024, m: 2, d: 1 }.days_in_month(), 29);
-        assert_eq!(ACHIEVEMENTS.len(), 42);
+        assert_eq!(ACHIEVEMENTS.len(), 52);
     }
 }

@@ -104,6 +104,8 @@ pub struct Play {
     pub sound_run: u8,
     /// the solver showed moves in this deal: no XP, achievements, crowns or stats
     pub solver_used: bool,
+    /// skill feats so far this board (skill awards)
+    pub feats: aurora_core::feats::Feats,
 }
 
 impl Play {
@@ -444,6 +446,7 @@ impl App {
             round: p.round,
             carry: p.carry,
             solver_used: p.solver_used,
+            feats: p.feats.clone(),
         });
         store::set_saved(&mut self.prog, saved.as_ref());
         if self.script.is_none() {
@@ -647,7 +650,9 @@ impl App {
             }
         }
         self.set_game(sv.game, obj, sv.elapsed, sv.started, false, vec![], sv.initial, sv.round.max(1), sv.carry);
-        self.play.as_mut().unwrap().solver_used = sv.solver_used;
+        let p = self.play.as_mut().unwrap();
+        p.solver_used = sv.solver_used;
+        p.feats = sv.feats;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -678,6 +683,7 @@ impl App {
             stuck_told: false,
             sound_run: 0,
             solver_used: false,
+            feats: Default::default(),
         };
         if started {
             p.start_timer(now);
@@ -850,6 +856,9 @@ impl App {
             p.history.remove(0);
         }
         let res = p.game.apply(&mv);
+        if let Some(before) = p.history.last() {
+            p.feats.observe(before, &mv, &p.game);
+        }
         // the Solver's golden path: following it keeps the plan, leaving it
         // means a new plan (and a tip, as the player strayed)
         let on_path = self.solver_line.first().is_some_and(|&m| same_move(m, mv));
@@ -948,6 +957,7 @@ impl App {
             peaks_cleared,
             stock_left,
             score_before_bonus: base,
+            feats: p.feats.clone(),
         }
     }
 
@@ -1110,7 +1120,7 @@ impl App {
             for (i, a) in list.iter().enumerate() {
                 let d = 0.4 + i as f64 * 0.9;
                 self.later(d, Event::Sound(Sfx::Achievement));
-                self.later(d, Event::Toast(Toast { title: format!("Achievement: {}", a.name), text: a.desc.into(), icon: Icon::Medal, gold: true, t0: 0.0, dur: 3.4 }));
+                self.later(d, Event::Toast(Toast { title: "Award won!".into(), text: format!("{} · +{} pts", a.name, a.points()), icon: Icon::Medal, gold: true, t0: 0.0, dur: 3.6 }));
             }
         }
         list

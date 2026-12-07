@@ -2,6 +2,7 @@
 //! scoring, daily challenges and achievements. No I/O, no rendering.
 
 pub mod cards;
+pub mod feats;
 pub mod klondike;
 pub mod progress;
 pub mod pyramid;

@@ -91,7 +91,7 @@ impl App {
                         p.hint_stock = false;
                     }
                 }
-                self.toast(Icon::Key, if on { "Solver on" } else { "Solver off" }, if on { "Solution shown · this deal earns no XP or achievements." } else { "Hints only when you ask." }, true, false);
+                self.toast(Icon::Key, if on { "Solver on" } else { "Solver off" }, if on { "Solution shown · this deal earns no XP or awards." } else { "Hints only when you ask." }, true, false);
             }
             Act::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
@@ -104,7 +104,7 @@ impl App {
             Act::Reset => {
                 self.reset_progress();
                 self.close_modal();
-                self.toast(Icon::Check, "Progress reset", "Stats, crowns and achievements were cleared.", false, true);
+                self.toast(Icon::Check, "Progress reset", "Stats, crowns and awards were cleared.", false, true);
             }
         }
     }
@@ -394,7 +394,7 @@ impl App {
             let isz = hh * 0.44;
             let cx = rr.x + rw / 2.0;
             self.ui.icon(Icon::Trophy, cx - isz / 2.0, hh * 0.08, isz, if rh { GILT2 } else { GILT });
-            self.ui.text_c(&format!("Rewards {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
+            self.ui.text_c(&format!("Awards {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
             if rh {
                 self.ui.hand = true;
             }
@@ -559,7 +559,7 @@ impl App {
                 let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
                 let isz = (body_h * 0.5).min(w * 0.3);
                 self.ui.icon(Icon::Trophy, cx - isz / 2.0, cy - isz / 2.0 - 10.0, isz, GILT2);
-                self.ui.text_c(&format!("{unlocked} of {} achievements", ACHIEVEMENTS.len()), cx, cy + isz / 2.0 - 4.0, 13.0, Weight::Medium, TEXT);
+                self.ui.text_c(&format!("{unlocked} of {} awards", ACHIEVEMENTS.len()), cx, cy + isz / 2.0 - 4.0, 13.0, Weight::Medium, TEXT);
                 (format!("{} TROPHIES · {} CROWNS", self.prog.event_trophies, self.prog.crown_count()), Act::Open(Modal::Achievements { tab: 0 }))
             }
         };
@@ -718,7 +718,7 @@ impl App {
                 self.stats_body(r);
             }
             Modal::Achievements { tab } => {
-                let (r, close) = self.dialog("Achievements", 720.0, 680.0, true);
+                let (r, close) = self.dialog("Awards", 760.0, 720.0, true);
                 keep &= !close;
                 let mut t = *tab;
                 self.achievements_body(r, &mut t);
@@ -872,7 +872,7 @@ impl App {
         }
         rows.push(Row::Head("DAILY"));
         rows.push(Row::Item(None, Icon::Calendar, "Daily challenges".into(), Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d })));
-        rows.push(Row::Item(None, Icon::Trophy, "Rewards".into(), Act::Open(Modal::Achievements { tab: 0 })));
+        rows.push(Row::Item(None, Icon::Medal, "Awards".into(), Act::Open(Modal::Achievements { tab: 0 })));
         rows.push(Row::Item(None, Icon::Chart, "Statistics".into(), Act::Open(Modal::Stats)));
         rows.push(Row::Head("OPTIONS"));
         rows.push(Row::Item(None, Icon::Gear, "Settings".into(), Act::Open(Modal::Settings { confirm_reset: false })));
@@ -1147,7 +1147,7 @@ impl App {
             (Icon::Trophy, format!("{}", self.prog.event_trophies), "Event trophies"),
             (Icon::Crown, format!("{}", self.prog.crown_count()), "Daily crowns"),
             (Icon::Calendar, format!("{}", self.prog.perfect_days(ty, tm)), "Perfect days"),
-            (Icon::Medal, format!("{unlocked}/{}", ACHIEVEMENTS.len()), "Achievements"),
+            (Icon::Medal, format!("{unlocked}/{}", ACHIEVEMENTS.len()), "Awards"),
         ];
         let bw = (r.w - 24.0) / 3.0;
         let bh = 84.0;
@@ -1162,46 +1162,120 @@ impl App {
         }
     }
 
+    /// The Awards screen, laid out like the APK's: a summary of awards and points, one tab
+    /// per game plus Challenges, Events and Global, and a card per award with its medallion
+    /// (grey until earned), points, progress bar or "Earned" date.
     fn achievements_body(&mut self, r: Rect, tab: &mut usize) {
-        let tabs = ["All", "Klondike", "Pyramid", "TriPeaks", "Daily"];
-        if let Some(t) = self.ui.segmented(Rect::new(r.x, r.y, r.w, 36.0), &tabs, *tab) {
+        use aurora_core::progress::AwardCat;
+        let wide = r.w >= 600.0;
+        let tabs = ["All", "Klondike", "Pyramid", "TriPeaks", if wide { "Challenges" } else { "Daily" }, "Events", "Global"];
+        // summary: awards and points earned
+        let earned: Vec<_> = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).collect();
+        let pts: u32 = earned.iter().map(|a| a.points()).sum();
+        let total_pts: u32 = ACHIEVEMENTS.iter().map(|a| a.points()).sum();
+        self.ui.icon(Icon::Medal, r.x, r.y + 2.0, 22.0, GILT2);
+        self.ui.text(&format!("{} of {} awards", earned.len(), ACHIEVEMENTS.len()), r.x + 30.0, r.y + 2.0, 16.0, Weight::Semi, TEXT);
+        self.ui.text_r(&format!("{pts} / {total_pts} points"), r.right(), r.y + 4.0, 14.0, Weight::Medium, GILT2);
+        let by = r.y + 30.0;
+        self.ui.rrect(r.x, by, r.w, 6.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        let f = earned.len() as f32 / ACHIEVEMENTS.len() as f32;
+        if f > 0.0 {
+            self.ui.rrect_grad(r.x, by, (r.w * f).max(6.0), 6.0, 3.0, rgba("#ffe08a", 1.0), rgba("#d9a441", 1.0));
+        }
+        let ty = r.y + 48.0;
+        if let Some(t) = self.ui.segmented(Rect::new(r.x, ty, r.w, 36.0), &tabs, *tab) {
             *tab = t;
             self.modal_scroll = 0.0;
         }
         let list: Vec<_> = ACHIEVEMENTS
             .iter()
             .filter(|a| match *tab {
-                1 => a.game == Some(GameKind::Klondike),
-                2 => a.game == Some(GameKind::Pyramid),
-                3 => a.game == Some(GameKind::Tripeaks),
-                4 => a.game.is_none(),
+                1 => a.category() == AwardCat::Game(GameKind::Klondike),
+                2 => a.category() == AwardCat::Game(GameKind::Pyramid),
+                3 => a.category() == AwardCat::Game(GameKind::Tripeaks),
+                4 => a.category() == AwardCat::Challenges,
+                5 => a.category() == AwardCat::Events,
+                6 => a.category() == AwardCat::Global,
                 _ => true,
             })
             .collect();
-        let area = Rect::new(r.x - 6.0, r.y + 50.0, r.w + 12.0, r.h - 50.0);
+        let top = ty + 50.0;
+        let area = Rect::new(r.x - 6.0, top, r.w + 12.0, r.bottom() - top);
         let cols = if r.w >= 560.0 { 2 } else { 1 };
         let gap = 12.0;
         let cw = (r.w - gap * (cols as f32 - 1.0)) / cols as f32;
-        let rh = 72.0;
+        let rh = 92.0;
         let content = list.len().div_ceil(cols) as f32 * (rh + 10.0);
         self.scroll_area(area, content);
         self.ui.clip(Some(area));
+        let today = self.today;
         for (i, a) in list.iter().enumerate() {
             let x = r.x + (i % cols) as f32 * (cw + gap);
             let y = area.y + (i / cols) as f32 * (rh + 10.0) - self.modal_scroll;
             if y > area.bottom() || y + rh < area.y {
                 continue;
             }
-            let got = self.prog.achievements.contains_key(a.id);
-            self.ui.rrect(x, y, cw, rh, 16.0, Color::new(1.0, 1.0, 1.0, if got { 0.07 } else { 0.035 }));
+            let when = self.prog.achievements.get(a.id).copied();
+            let got = when.is_some();
+            self.ui.rrect(x, y, cw, rh, 16.0, Color::new(1.0, 1.0, 1.0, if got { 0.075 } else { 0.035 }));
+            self.ui.rrect_line(x, y, cw, rh, 16.0, 1.0, if got { with_alpha(GILT, 0.5) } else { Color::new(1.0, 1.0, 1.0, 0.06) });
+            // medallion: the group's colour and icon when earned, a grey silhouette until then
+            let (icon, ca, cb) = match a.category() {
+                AwardCat::Game(g) => {
+                    let i = kind_index(g);
+                    ([Icon::Suit(0), Icon::Pyramid, Icon::Peaks][i], TILE_COLORS[i].3, TILE_COLORS[i].4)
+                }
+                AwardCat::Challenges => (Icon::Calendar, "#7d9bff", "#3552b8"),
+                AwardCat::Events => (Icon::Crown, "#b994ff", "#6a3fc8"),
+                AwardCat::Global => (Icon::Trophy, "#ffd45a", "#c9851a"),
+            };
+            let (mx, my, mr) = (x + 40.0, y + rh / 2.0, 26.0);
+            self.ui.circle(mx, my + 2.0, mr + 2.5, Color::new(0.0, 0.0, 0.0, 0.35));
             if got {
-                self.ui.rrect_line(x, y, cw, rh, 16.0, 1.0, with_alpha(GILT, 0.45));
+                self.ui.circle(mx, my, mr + 2.5, GILT);
+                self.ui.circle(mx, my, mr, rgba(cb, 1.0));
+                self.ui.circle(mx, my - 2.5, mr - 4.0, rgba(ca, 1.0));
+                self.ui.icon(icon, mx - 12.0, my - 12.0, 24.0, WHITE);
+            } else {
+                self.ui.circle(mx, my, mr + 2.5, Color::new(1.0, 1.0, 1.0, 0.12));
+                self.ui.circle(mx, my, mr, rgba("#1b2440", 1.0));
+                self.ui.icon(icon, mx - 12.0, my - 12.0, 24.0, Color::new(1.0, 1.0, 1.0, 0.22));
+                self.ui.circle(mx + mr * 0.72, my + mr * 0.72, 10.0, rgba("#2a3354", 1.0));
+                self.ui.icon(Icon::Lock, mx + mr * 0.72 - 7.0, my + mr * 0.72 - 7.0, 14.0, Color::new(1.0, 1.0, 1.0, 0.55));
             }
-            self.ui.circle(x + 36.0, y + rh / 2.0, 22.0, if got { with_alpha(GILT, 0.22) } else { Color::new(1.0, 1.0, 1.0, 0.06) });
-            self.ui.icon(if got { Icon::Medal } else { Icon::Lock }, x + 24.0, y + rh / 2.0 - 12.0, 24.0, if got { GILT2 } else { Color::new(1.0, 1.0, 1.0, 0.35) });
-            self.ui.text(a.name, x + 70.0, y + 14.0, 15.0, Weight::Semi, if got { TEXT } else { Color::new(1.0, 1.0, 1.0, 0.7) });
-            let desc = self.fit(a.desc, cw - 84.0, 12.5);
-            self.ui.text(&desc, x + 70.0, y + 38.0, 12.5, Weight::Regular, MUTED);
+            // points pill
+            let pt = format!("{}", a.points());
+            let pw = 44.0;
+            let (px, py) = (x + cw - pw - 12.0, y + 12.0);
+            if got {
+                self.ui.rrect_grad(px, py, pw, 22.0, 11.0, rgba("#ffe08a", 1.0), rgba("#d9a441", 1.0));
+            } else {
+                self.ui.rrect(px, py, pw, 22.0, 11.0, Color::new(1.0, 1.0, 1.0, 0.07));
+            }
+            self.ui.text_c(&format!("{pt} pts"), px + pw / 2.0, py + 4.0, 11.5, Weight::Semi, if got { INK } else { MUTED });
+            let tx = x + 80.0;
+            let tw = cw - 80.0 - 14.0;
+            let name = self.fit(a.name, tw - pw - 8.0, 15.0);
+            self.ui.text(&name, tx, y + 13.0, 15.0, Weight::Semi, if got { TEXT } else { Color::new(1.0, 1.0, 1.0, 0.75) });
+            let d = if got { a.earned_desc() } else { a.desc.to_string() };
+            let d = self.fit(&d, tw, 12.5);
+            self.ui.text(&d, tx, y + 37.0, 12.5, Weight::Regular, MUTED);
+            let ly = y + rh - 26.0;
+            if let Some(t) = when {
+                let date = chrono::DateTime::from_timestamp(t as i64, 0).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string()).unwrap_or_default();
+                self.ui.icon(Icon::Check, tx, ly - 1.0, 15.0, GILT2);
+                self.ui.text(&format!("Earned {date}"), tx + 20.0, ly, 12.0, Weight::Medium, GILT2);
+            } else if let Some((have, need)) = a.progress(&self.prog, today) {
+                let bw = tw - 58.0;
+                self.ui.rrect(tx, ly + 4.0, bw, 7.0, 3.5, Color::new(1.0, 1.0, 1.0, 0.08));
+                let f = have as f32 / need.max(1) as f32;
+                if f > 0.0 {
+                    self.ui.rrect_grad(tx, ly + 4.0, (bw * f).max(7.0), 7.0, 3.5, rgba("#8fd0ff", 1.0), rgba("#3a86e0", 1.0));
+                }
+                self.ui.text_r(&format!("{have}/{need}"), tx + tw, ly, 12.0, Weight::Medium, TEXT);
+            } else {
+                self.ui.text("Incomplete", tx, ly, 12.0, Weight::Medium, Color::new(1.0, 1.0, 1.0, 0.4));
+            }
         }
         self.ui.clip(None);
     }
@@ -1362,7 +1436,7 @@ impl App {
         if info.solver_used {
             // solver wins earn nothing, so say so in place of the XP line
             self.ui.icon(Icon::Key, r.x, y, 20.0, MUTED);
-            let t = self.fit("Solver used · no XP or achievements", r.w - 28.0, 14.0);
+            let t = self.fit("Solver used · no XP or awards", r.w - 28.0, 14.0);
             self.ui.text(&t, r.x + 28.0, y + 1.0, 14.0, Weight::Medium, MUTED);
         } else {
             self.ui.icon(Icon::Hint, r.x, y, 20.0, GILT2);

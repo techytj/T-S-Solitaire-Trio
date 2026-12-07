@@ -327,8 +327,8 @@
   {
    "name": "achievements",
    "group": "progress",
-   "value": 42,
-   "source": "crates/aurora-core/src/progress.rs:291-334"
+   "value": 52,
+   "source": "crates/aurora-core/src/progress.rs ACHIEVEMENTS"
   },
   {
    "name": "month badges",
@@ -494,6 +494,18 @@
    "group": "deals",
    "value": "first 5 games of each kind are relaxed casual-winnable deals",
    "source": "src/app.rs SUPER_EASY_GAMES, lib.rs Game::new_starter"
+  },
+  {
+   "name": "award points total",
+   "group": "progress",
+   "value": 1245,
+   "source": "crates/aurora-core/src/progress.rs Achievement::points()"
+  },
+  {
+   "name": "skill award: pyramid stock run",
+   "group": "progress",
+   "value": "3 cards removed in a row from stock/waste only",
+   "source": "crates/aurora-core/src/feats.rs"
   }
  ]
 }

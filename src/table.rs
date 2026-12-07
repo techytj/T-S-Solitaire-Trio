@@ -669,7 +669,14 @@ impl App {
                                 }
                                 "menu" => self.open_modal(Modal::Menu { in_game: false }),
                                 "stats" => self.open_modal(Modal::Stats),
-                                "achievements" => self.open_modal(Modal::Achievements { tab: 0 }),
+                                "achievements" => {
+                                    // sample progress (scripted runs never save) to show earned awards
+                                    for id in ["k_first", "k_fast", "k_noundo"] {
+                                        self.prog.achievements.insert(id.into(), 1_796_652_942);
+                                    }
+                                    self.prog.stats.entry(GameKind::Klondike).or_default().won = 7;
+                                    self.open_modal(Modal::Achievements { tab: 0 })
+                                }
                                 "calendar" => {
                                     let d = self.today;
                                     self.open_modal(Modal::Calendar { y: d.y, m: d.m, sel: d })

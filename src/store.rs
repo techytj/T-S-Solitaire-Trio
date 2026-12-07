@@ -23,6 +23,9 @@ pub struct Saved {
     /// the solver showed moves in this deal (no rewards)
     #[serde(default)]
     pub solver_used: bool,
+    /// skill feats so far (skill awards)
+    #[serde(default)]
+    pub feats: aurora_core::feats::Feats,
 }
 
 pub fn data_dir() -> PathBuf {

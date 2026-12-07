@@ -506,6 +506,7 @@ mod tests {
             peaks_cleared: 0,
             stock_left: 0,
             score_before_bonus: 0,
+            feats: Default::default(),
         };
         assert!(Target { streak: Some(7), ..t() }.met(&f));
         assert!(!WIN.met(&f));
