@@ -267,7 +267,10 @@ pub struct App {
     pub want_px: u32,
     pub want_since: f64,
     pub felt: Option<(String, Texture2D)>,
+    /// the T&S logo in a row (cards, "T&S", "SOLITAIRE TRIO") for the home header
     pub logo: Texture2D,
+    /// the T&S app icon
+    pub logo_icon: Texture2D,
     pub thumbs: Option<(u32, Vec<Texture2D>)>,
     /// menu tile illustrations at one pixel width
     pub tile_tex: Option<(u32, Vec<Texture2D>)>,
@@ -343,7 +346,8 @@ impl App {
             });
             Some(rx)
         };
-        let logo = art::texture(&art::logo_svg(), 128, 128);
+        let logo = art::texture(&art::logo_lockup_svg(), 1160, 370);
+        let logo_icon = art::texture(&art::logo_svg(), 192, 192);
         let mut selected_level = HashMap::new();
         for k in GameKind::ALL {
             selected_level.insert(k, prog.difficulty(k));
@@ -361,6 +365,7 @@ impl App {
             want_since: 0.0,
             felt: None,
             logo,
+            logo_icon,
             thumbs: None,
             tile_tex: None,
             sounds: HashMap::new(),

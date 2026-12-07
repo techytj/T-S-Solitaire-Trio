@@ -380,19 +380,27 @@ impl App {
         if self.ui.click(mr) {
             act = Some(Act::Open(Modal::Menu { in_game: false }));
         }
-        // Rewards
-        let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
-        let rw = 120.0;
-        let rr = Rect::new(w / 2.0 - rw / 2.0, 0.0, rw, hh);
-        let rh = self.ui.hover(rr);
-        let isz = hh * 0.44;
-        self.ui.icon(Icon::Trophy, w / 2.0 - isz / 2.0, hh * 0.08, isz, if rh { GILT2 } else { GILT });
-        self.ui.text_c(&format!("Rewards {unlocked}/{}", ACHIEVEMENTS.len()), w / 2.0, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
-        if rh {
-            self.ui.hand = true;
-        }
-        if self.ui.click(rr) {
-            act = Some(Act::Open(Modal::Achievements { tab: 0 }));
+        // the T&S logo, centred
+        let lh = hh * 0.84;
+        let lw = lh * 580.0 / 185.0;
+        let logo = self.logo.clone();
+        self.ui.image(&logo, w / 2.0 - lw / 2.0, (hh - lh) / 2.0, lw, lh);
+        // Rewards, beside Menu when there is room (it is also in the side menu and a home tile)
+        if w >= 760.0 {
+            let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
+            let rw = 120.0;
+            let rr = Rect::new(hh + 8.0, 0.0, rw, hh);
+            let rh = self.ui.hover(rr);
+            let isz = hh * 0.44;
+            let cx = rr.x + rw / 2.0;
+            self.ui.icon(Icon::Trophy, cx - isz / 2.0, hh * 0.08, isz, if rh { GILT2 } else { GILT });
+            self.ui.text_c(&format!("Rewards {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
+            if rh {
+                self.ui.hand = true;
+            }
+            if self.ui.click(rr) {
+                act = Some(Act::Open(Modal::Achievements { tab: 0 }));
+            }
         }
         // player level
         let lv = self.prog.level();
@@ -916,7 +924,9 @@ impl App {
         }
         self.ui.clip(None);
         self.ui.rect(px, sh - foot, pw, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
-        self.ui.text(&format!("T&S Solitaire Trio {}", env!("CARGO_PKG_VERSION")), px + 22.0, sh - foot + 9.0, 12.0, Weight::Medium, Color::new(0.75, 0.82, 1.0, 0.45));
+        let icon = self.logo_icon.clone();
+        self.ui.image(&icon, px + 20.0, sh - foot + 6.0, 22.0, 22.0);
+        self.ui.text(&format!("T&S Solitaire Trio {}", env!("CARGO_PKG_VERSION")), px + 50.0, sh - foot + 9.0, 12.0, Weight::Medium, Color::new(0.75, 0.82, 1.0, 0.45));
 
         // tap outside the panel closes it
         let panel = Rect::new(px, 0.0, pw, sh);

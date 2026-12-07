@@ -286,6 +286,11 @@ impl Ui {
 
     // ---------- icons ----------
 
+    /// Draws a texture stretched to the given rect (layout units).
+    pub fn image(&self, tex: &Texture2D, x: f32, y: f32, w: f32, h: f32) {
+        draw_texture_ex(tex, x * self.u, y * self.u, WHITE, DrawTextureParams { dest_size: Some(vec2(w * self.u, h * self.u)), ..Default::default() });
+    }
+
     pub fn icon(&mut self, i: Icon, x: f32, y: f32, size: f32, c: Color) {
         let px = (size * self.u).round().max(4.0) as u32;
         let key = (i, [(c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255], px);

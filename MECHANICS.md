@@ -149,7 +149,7 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 
 ## Screens
 
-Home: header (Menu, Rewards count, player level ball), then tiles: one per game (original
+Home: header (Menu, Rewards count beside it from 760 px wide, the T&S logo centred, player level ball), then tiles: one per game (original
 illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
 and small tiles for Daily challenges, Today's event and Rewards. 3 columns at 720 px and wider, else 2.
 Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
@@ -202,3 +202,12 @@ player's first 5 games of a kind. Here the same ideas run live:
   (`Game::new_starter`: Easy rules, the casual-player check from daily play, Klondike keeps the player's
   draw count and scoring).
 - Still every deal proven winnable (`examples/winnable_bench.rs`: 1260/1260, worst ≈0.34 s).
+
+## Logo
+
+From the T&S Solitaire Trio logo project (zip in the project folder): three fanned cards (spade, diamond, heart;
+cream #FBF7EE with gold #C9A24A rims), "T&S" in Playfair Display Bold gold #E8C468, "SOLITAIRE TRIO" letter-spaced
+cream, app icon on a rounded deep-green #0F3D32 square. `art.rs` `logo_svg()` (app/window icon; `assets/icons`
+PNG/ICO/SVG are rendered from it by the ignored test `export_icons`) and `logo_lockup_svg()` (centred in the home
+header at 84% of its height). The side menu foot shows the app icon beside the version.
+
