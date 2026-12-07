@@ -1240,7 +1240,7 @@ impl App {
         let dim = first.days_in_month();
         let weeks_n = (start + dim as usize).div_ceil(7) as f32;
         // leave room below the grid for the badge line and the day's three challenges
-        let room = r.bottom() - y - 12.0 - 28.0 - 26.0 - 5.0 * 44.0;
+        let room = r.bottom() - y - 12.0 - 28.0 - 26.0 - season::CHALLENGES_PER_DAY as f32 * 44.0;
         let ch = (room / weeks_n - 6.0).min(cell * 0.8).clamp(30.0, 48.0);
         for day in 1..=dim {
             let idx = start + day as usize - 1;
@@ -1260,8 +1260,10 @@ impl App {
                 self.ui.rrect_line(rect.x, rect.y, rect.w, rect.h, 12.0, 1.5, GILT);
             }
             self.ui.text_c(&day.to_string(), rect.x + rect.w / 2.0, rect.y + 7.0, 14.0, Weight::Medium, if future { Color::new(1.0, 1.0, 1.0, 0.28) } else { TEXT });
-            for k in 0..5 {
-                let dx = rect.x + rect.w / 2.0 + (k as f32 - 2.0) * 6.5;
+            // one dot per daily challenge
+            let n = season::CHALLENGES_PER_DAY;
+            for k in 0..n {
+                let dx = rect.x + rect.w / 2.0 + (k as f32 - (n as f32 - 1.0) / 2.0) * 7.0;
                 let c = if k < done { GILT2 } else { Color::new(1.0, 1.0, 1.0, if future { 0.06 } else { 0.16 }) };
                 self.ui.circle(dx, rect.y + ch - 10.0, 2.4, c);
             }
@@ -1303,7 +1305,7 @@ impl App {
         let label = format!("{} {} {}", weekday_name(sel.weekday()), sel.month_name(), sel.d);
         self.ui.text(&label, r.x, y, 15.0, Weight::Semi, GILT2);
         y += 26.0;
-        let rh = ((r.bottom() - y) / 5.0).clamp(44.0, 58.0);
+        let rh = ((r.bottom() - y) / season::CHALLENGES_PER_DAY as f32).clamp(44.0, 58.0);
         for o in season::challenges_for(&sel.key()) {
             let season::ObjKind::Challenge(t) = o.kind else { continue };
             let done = self.prog.challenge_done(&o.date, o.slot());
