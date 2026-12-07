@@ -1,0 +1,16 @@
+# Third-party software
+
+| Component | Used for | License |
+|---|---|---|
+| [Readex Pro](https://github.com/ThomasJockin/readexpro) | Interface font (bundled, see `native/assets/fonts/OFL.txt`) | SIL Open Font License 1.1 |
+| [macroquad](https://github.com/not-fl3/macroquad) / miniquad | Window, graphics, input and audio | MIT or Apache-2.0 |
+| [resvg](https://github.com/linebender/resvg) | Draws the card art and icons | MIT or Apache-2.0 |
+| [serde](https://serde.rs/) / serde_json | Saving progress and settings | MIT or Apache-2.0 |
+| [chrono](https://github.com/chronotope/chrono) | Today's date for daily events and challenges | MIT or Apache-2.0 |
+| [winresource](https://github.com/BenjaminRi/winresource) | Windows app icon (build only) | MIT |
+| [Mesa](https://www.mesa3d.org/) via [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) | Software OpenGL in the Windows installer, used only on PCs without a 3D graphics driver | MIT |
+| [NSIS](https://nsis.sourceforge.io/) | Builds the Windows installer only | zlib |
+
+The card faces, card backs, table felts, icons and sounds are original to this project.
+The card art is drawn as SVG in code and every sound is synthesized by the app,
+so there are no third-party image or audio files.

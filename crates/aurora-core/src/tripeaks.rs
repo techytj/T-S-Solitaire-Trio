@@ -1,0 +1,306 @@
+//! TriPeaks: play exposed cards one rank above or below the waste card; build streaks.
+
+use crate::cards::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::sync::OnceLock;
+
+pub fn wraps(d: Difficulty) -> bool {
+    d == Difficulty::Easy
+}
+/// Solver positions a Hard deal must survive before it counts as tough enough.
+pub const HARD_MIN_NODES: u32 = 300;
+
+pub fn level_detail(d: Difficulty) -> &'static str {
+    match d {
+        Difficulty::Easy => "King ↔ Ace wraps · winnable deals",
+        Difficulty::Medium => "No wrap-around · winnable deals",
+        Difficulty::Hard => "No wrap-around · winnable, tougher deals",
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Slot {
+    /// 0 = peak tips, 3 = bottom (face-up) row.
+    pub row: u8,
+    /// Horizontal position in card widths.
+    pub x: f32,
+    /// Slots in the next row that cover this one.
+    pub children: Vec<usize>,
+}
+
+pub fn slots() -> &'static [Slot] {
+    static S: OnceLock<Vec<Slot>> = OnceLock::new();
+    S.get_or_init(|| {
+        let mut s: Vec<Slot> = vec![];
+        for x in [1.5, 4.5, 7.5] {
+            s.push(Slot { row: 0, x, children: vec![] });
+        }
+        for x in [1.0, 2.0, 4.0, 5.0, 7.0, 8.0] {
+            s.push(Slot { row: 1, x, children: vec![] });
+        }
+        for i in 0..9 {
+            s.push(Slot { row: 2, x: 0.5 + i as f32, children: vec![] });
+        }
+        for i in 0..10 {
+            s.push(Slot { row: 3, x: i as f32, children: vec![] });
+        }
+        for i in 0..s.len() {
+            let kids: Vec<usize> = (0..s.len()).filter(|&j| s[j].row == s[i].row + 1 && (s[j].x - s[i].x).abs() == 0.5).collect();
+            s[i].children = kids;
+        }
+        s
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct State {
+    pub seed: u32,
+    pub difficulty: Difficulty,
+    pub wrap: bool,
+    pub cards: Vec<Card>,
+    pub removed: Vec<bool>,
+    pub stock: Vec<Card>,
+    pub waste: Vec<Card>,
+    pub streak: u32,
+    pub best_streak: u32,
+    pub peaks_cleared: u32,
+    pub score: i32,
+    pub moves: u32,
+    pub used_undo: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Move {
+    Draw,
+    Play(usize),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MoveResult {
+    pub score_delta: i32,
+    pub peak: bool,
+}
+
+pub fn deal(seed: u32, difficulty: Difficulty) -> State {
+    let deck = shuffled_deck(seed);
+    let mut stock = deck[28..].to_vec();
+    stock.reverse();
+    let waste = vec![stock.pop().unwrap()];
+    State {
+        seed,
+        difficulty,
+        wrap: wraps(difficulty),
+        cards: deck[..28].to_vec(),
+        removed: vec![false; 28],
+        stock,
+        waste,
+        streak: 0,
+        best_streak: 0,
+        peaks_cleared: 0,
+        score: 0,
+        moves: 0,
+        used_undo: false,
+    }
+}
+
+pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
+    // every level is proven winnable; Hard also skips deals the solver cracks at once
+    let check = |st: &State| {
+        if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
+            return false;
+        }
+        solve(st, 40_000).is_some()
+    };
+    let (st, _, ok) = find_deal(seed, 40, |s| deal(s, difficulty), Some(&check));
+    (st, ok)
+}
+
+pub fn is_exposed(st: &State, pos: usize) -> bool {
+    !st.removed[pos] && slots()[pos].children.iter().all(|&c| st.removed[c])
+}
+
+pub fn fits(st: &State, card: Card) -> bool {
+    let Some(&w) = st.waste.last() else { return false };
+    let d = (rank(card) as i32 - rank(w) as i32).abs();
+    d == 1 || (st.wrap && d == 12)
+}
+
+pub fn is_legal(st: &State, mv: &Move) -> bool {
+    match *mv {
+        Move::Draw => !st.stock.is_empty(),
+        Move::Play(p) => is_exposed(st, p) && fits(st, st.cards[p]),
+    }
+}
+
+pub fn apply(st: &mut State, mv: &Move) -> MoveResult {
+    let mut res = MoveResult::default();
+    match *mv {
+        Move::Draw => {
+            if let Some(c) = st.stock.pop() {
+                st.waste.push(c);
+            }
+            st.streak = 0;
+        }
+        Move::Play(p) => {
+            st.removed[p] = true;
+            st.waste.push(st.cards[p]);
+            st.streak += 1;
+            st.best_streak = st.best_streak.max(st.streak);
+            res.score_delta += 50 * st.streak as i32;
+            if slots()[p].row == 0 {
+                st.peaks_cleared += 1;
+                res.peak = true;
+                res.score_delta += if st.peaks_cleared == 3 { 1500 } else { 500 };
+            }
+            if is_won(st) {
+                res.score_delta += st.stock.len() as i32 * 100;
+            }
+        }
+    }
+    st.score += res.score_delta;
+    st.moves += 1;
+    res
+}
+
+pub fn is_won(st: &State) -> bool {
+    st.removed.iter().all(|&r| r)
+}
+pub fn playable(st: &State) -> Vec<usize> {
+    (0..28).filter(|&i| is_legal(st, &Move::Play(i))).collect()
+}
+pub fn is_stuck(st: &State) -> bool {
+    !is_won(st) && st.stock.is_empty() && playable(st).is_empty()
+}
+
+pub fn hint(st: &State) -> Option<Move> {
+    if let Some(sol) = solve(st, 8000) {
+        if let Some(&m) = sol.first() {
+            return Some(m);
+        }
+    }
+    if let Some(&p) = playable(st).first() {
+        return Some(Move::Play(p));
+    }
+    if st.stock.is_empty() { None } else { Some(Move::Draw) }
+}
+
+/// A casual player wins this deal: play any card that fits (lowest row first,
+/// to open up the peaks), otherwise turn the next card. Daily challenge deals
+/// must pass this. (A win here also proves the deal winnable.)
+pub fn casual_line(st: &State) -> Option<Vec<Move>> {
+    let mut s = st.clone();
+    let mut line = vec![];
+    for _ in 0..200 {
+        if is_won(&s) {
+            return Some(line);
+        }
+        let m = if let Some(&p) = playable(&s).last() {
+            Move::Play(p)
+        } else if !s.stock.is_empty() {
+            Move::Draw
+        } else {
+            return None;
+        };
+        apply(&mut s, &m);
+        line.push(m);
+    }
+    is_won(&s).then_some(line)
+}
+
+pub fn casual_win(st: &State) -> bool {
+    casual_line(st).is_some()
+}
+
+/// Share of random casual players (any fitting card at random, else draw)
+/// who clear the board. Seeded from the deal, so it is the same every time.
+pub fn random_win_share(st: &State, players: u32) -> f64 {
+    let mut r = crate::cards::Mulberry32::new(st.seed ^ 0x9e37_79b9);
+    let mut wins = 0;
+    for _ in 0..players {
+        let mut s = st.clone();
+        for _ in 0..300 {
+            if is_won(&s) {
+                break;
+            }
+            let ps = playable(&s);
+            let m = if !ps.is_empty() {
+                Move::Play(ps[(r.next_f64() * ps.len() as f64) as usize % ps.len()])
+            } else if !s.stock.is_empty() {
+                Move::Draw
+            } else {
+                break;
+            };
+            apply(&mut s, &m);
+        }
+        wins += is_won(&s) as u32;
+    }
+    wins as f64 / players.max(1) as f64
+}
+
+/// Longest streak any daily TriPeaks goal asks for.
+pub const RELAXED_STREAK: u32 = 6;
+
+/// A relaxed deal for daily play: the casual line wins with a streak of at
+/// least `RELAXED_STREAK` along the way, and most random casual players win too.
+pub fn relaxed(st: &State) -> bool {
+    let Some(line) = casual_line(st) else { return false };
+    let mut s = st.clone();
+    for m in &line {
+        apply(&mut s, m);
+    }
+    s.best_streak >= RELAXED_STREAK && random_win_share(st, RELAXED_PLAYERS) >= RELAXED_SHARE
+}
+/// Random players tried, and the share that must win, for `relaxed`.
+pub const RELAXED_PLAYERS: u32 = 40;
+pub const RELAXED_SHARE: f64 = 0.5;
+
+pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
+    struct Ctx {
+        st: State,
+        seen: HashSet<(u32, usize, Option<Card>)>,
+        nodes: u32,
+        budget: u32,
+        path: Vec<Move>,
+    }
+    fn dfs(cx: &mut Ctx) -> bool {
+        if is_won(&cx.st) {
+            return true;
+        }
+        cx.nodes += 1;
+        if cx.nodes > cx.budget {
+            return false;
+        }
+        let mut mask = 0u32;
+        for p in 0..28 {
+            if cx.st.removed[p] {
+                mask |= 1 << p;
+            }
+        }
+        if !cx.seen.insert((mask, cx.st.stock.len(), cx.st.waste.last().copied())) {
+            return false;
+        }
+        let mut pl = playable(&cx.st);
+        pl.sort_by_key(|&p| slots()[p].row);
+        let mut moves: Vec<Move> = pl.into_iter().map(Move::Play).collect();
+        if !cx.st.stock.is_empty() {
+            moves.push(Move::Draw);
+        }
+        for mv in moves {
+            let snap = (cx.st.removed.clone(), cx.st.stock.clone(), cx.st.waste.clone(), cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves);
+            apply(&mut cx.st, &mv);
+            cx.path.push(mv);
+            if dfs(cx) {
+                return true;
+            }
+            cx.path.pop();
+            (cx.st.removed, cx.st.stock, cx.st.waste, cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves) = snap;
+            if cx.nodes > cx.budget {
+                return false;
+            }
+        }
+        false
+    }
+    let mut cx = Ctx { st: state.clone(), seen: HashSet::new(), nodes: 0, budget, path: vec![] };
+    if dfs(&mut cx) { Some(cx.path) } else { None }
+}

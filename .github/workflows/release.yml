@@ -1,0 +1,171 @@
+name: Build installers
+
+# Builds the Rust app for Linux and Windows, packages it, installs each
+# package on a clean Debian, Ubuntu, Fedora and Arch system and plays a move
+# there, then attaches everything to the release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach the installers to (leave empty to only build and test)
+        required: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # the oldest supported runner, so the binary runs on older glibc too
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Build tools
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev rpm
+      - name: Test the game engine
+        run: cargo test --release -p aurora-core
+      - name: Build
+        run: cargo build --release -p aurora-solitaire
+      - name: Package (deb, signed rpm, tar.gz)
+        env:
+          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
+        run: |
+          if [ -n "$RPM_SIGNING_KEY" ]; then
+            echo "$RPM_SIGNING_KEY" | gpg --batch --import
+            export RPM_SIGN_KEYID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
+          fi
+          bash packaging/build-linux.sh target/release/aurora-solitaire release
+          rpm -qpi release/*.rpm | grep -E 'Name|Version|Signature'
+      - name: Package for Arch
+        run: docker run --rm -v "$PWD:/w" -w /w archlinux:latest bash packaging/arch/build.sh release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux
+          path: |
+            release/*.deb
+            release/*.rpm
+            release/*.pkg.tar.zst
+            release/*.tar.gz
+          if-no-files-found: error
+
+  test-linux:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/*.deb xvfb libgl1-mesa-dri
+          - name: Debian 12
+            image: debian:12
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/*.deb xvfb libgl1-mesa-dri
+          - name: Fedora
+            image: fedora:latest
+            setup: rpm --import packaging/rpm/RPM-GPG-KEY-aurora-solitaire && rpm -K pkg/*.rpm && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
+          - name: Arch Linux
+            image: archlinux:latest
+            setup: pacman -Syu --noconfirm xorg-server-xvfb mesa && pacman -U --noconfirm pkg/*.pkg.tar.zst
+    name: Install and play on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: installers-linux
+          path: pkg
+      - name: Install the package
+        run: ${{ matrix.setup }}
+      - name: Deal a game and play a move
+        run: |
+          command -v aurora-solitaire
+          aurora-solitaire --version
+          Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
+          sleep 3
+          DISPLAY=:99 timeout 120 aurora-solitaire --selftest /tmp/selftest.png
+          test -s /tmp/selftest.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-${{ matrix.image == 'ubuntu:24.04' && 'ubuntu' || matrix.image == 'debian:12' && 'debian' || matrix.image == 'fedora:latest' && 'fedora' || 'arch' }}
+          path: /tmp/selftest.png
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .
+      - name: Build
+        run: cargo build --release -p aurora-solitaire
+      - name: Get Mesa software OpenGL (fallback for PCs without a 3D driver)
+        shell: pwsh
+        run: |
+          $mesa = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+          Invoke-WebRequest $mesa -OutFile mesa.7z
+          7z x mesa.7z -omesa x64 -r | Out-Null
+          New-Item -ItemType Directory -Force softgl | Out-Null
+          Copy-Item mesa/x64/opengl32.dll, mesa/x64/libgallium_wgl.dll softgl/
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $softgl = (Resolve-Path softgl).Path
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force release | Out-Null
+          $bin = (Resolve-Path target/release/aurora-solitaire.exe).Path
+          $out = Join-Path (Resolve-Path release).Path "TS-Solitaire-Trio-Setup-$version.exe"
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 "/DVERSION=$version" "/DBIN=$bin" "/DOUT=$out" "/DSOFTGL=$softgl" packaging/windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem release
+      - name: Install silently and play a move
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem release/*.exe)[0].FullName
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          $exe = "$env:ProgramFiles\T&S Solitaire Trio\aurora-solitaire.exe"
+          if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
+          # the runner has no GPU, so this also checks the automatic software OpenGL fallback
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "$PWD\selftest.png" -Wait -PassThru
+          Write-Host "exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0 -or -not (Test-Path selftest.png)) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-windows
+          path: selftest.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-windows
+          path: release/*.exe
+          if-no-files-found: error
+
+  attach:
+    needs: [linux, test-linux, windows]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'release' || inputs.tag != ''
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: out
+          merge-multiple: true
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          ls -la out
+          gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,12 @@
+[package]
+name = "aurora-core"
+description = "Rules, solvers, scoring, daily challenges and achievements for T&S Solitaire Trio (no I/O)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

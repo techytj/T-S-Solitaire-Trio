@@ -1,0 +1,431 @@
+//! Small immediate-mode UI kit: rounded glass panels, gradient fills, text,
+//! icons and buttons. All coordinates are logical pixels; `u` scales them to
+//! physical pixels so everything stays sharp on HiDPI screens.
+
+use crate::art::{self, Icon};
+use macroquad::prelude::*;
+use std::collections::HashMap;
+
+pub const GILT: Color = Color::new(0.949, 0.780, 0.361, 1.0);
+pub const GILT2: Color = Color::new(1.0, 0.843, 0.369, 1.0);
+pub const TEXT: Color = Color::new(0.957, 0.965, 1.0, 1.0);
+pub const MUTED: Color = Color::new(0.90, 0.925, 1.0, 0.66);
+pub const GLASS: Color = Color::new(0.031, 0.055, 0.149, 0.72);
+pub const GLASS_LINE: Color = Color::new(1.0, 1.0, 1.0, 0.10);
+pub const INK: Color = Color::new(0.039, 0.071, 0.188, 1.0);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Weight {
+    Regular,
+    Medium,
+    Semi,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Base,
+    Modal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Style {
+    Gold,
+    Glass,
+    Ghost,
+}
+
+pub struct Ui {
+    pub u: f32,
+    pub w: f32,
+    pub h: f32,
+    fonts: [Font; 3],
+    pub mouse: Vec2,
+    pub delta: Vec2,
+    pub pressed: bool,
+    pub released: bool,
+    pub down: bool,
+    pub press_at: Vec2,
+    pub press_id: u64,
+    pub wheel: f32,
+    pub layer: Layer,
+    pub active: Layer,
+    icons: HashMap<(Icon, [u8; 4], u32), Texture2D>,
+    pub hand: bool,
+    pub sounds_clicked: bool,
+}
+
+pub fn rgba(hex: &str, a: f32) -> Color {
+    let h = hex.trim_start_matches('#');
+    let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
+    Color::new(p(0), p(2), p(4), a)
+}
+
+pub fn with_alpha(c: Color, a: f32) -> Color {
+    Color::new(c.r, c.g, c.b, c.a * a)
+}
+
+pub fn lerp_c(a: Color, b: Color, t: f32) -> Color {
+    Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
+}
+
+impl Ui {
+    pub fn new() -> Ui {
+        let load = |b: &[u8]| {
+            let f = load_ttf_font_from_bytes(b).expect("bundled font");
+            f
+        };
+        Ui {
+            u: 1.0,
+            w: 800.0,
+            h: 600.0,
+            fonts: [load(art::FONT_REGULAR), load(art::FONT_MEDIUM), load(art::FONT_SEMIBOLD)],
+            mouse: Vec2::ZERO,
+            delta: Vec2::ZERO,
+            pressed: false,
+            released: false,
+            down: false,
+            press_at: Vec2::ZERO,
+            press_id: 0,
+            wheel: 0.0,
+            layer: Layer::Base,
+            active: Layer::Base,
+            icons: HashMap::new(),
+            hand: false,
+            sounds_clicked: false,
+        }
+    }
+
+    pub fn begin(&mut self, modal_open: bool) {
+        self.u = screen_dpi_scale().max(0.5);
+        self.w = screen_width() / self.u;
+        self.h = screen_height() / self.u;
+        let (mx, my) = mouse_position();
+        let m = vec2(mx, my) / self.u;
+        self.delta = m - self.mouse;
+        self.mouse = m;
+        self.pressed = is_mouse_button_pressed(MouseButton::Left);
+        self.released = is_mouse_button_released(MouseButton::Left);
+        self.down = is_mouse_button_down(MouseButton::Left);
+        if self.pressed {
+            self.press_at = self.mouse;
+            self.press_id += 1;
+        }
+        let (_, wy) = mouse_wheel();
+        self.wheel = wy;
+        self.active = if modal_open { Layer::Modal } else { Layer::Base };
+        self.layer = Layer::Base;
+        self.hand = false;
+        self.sounds_clicked = false;
+    }
+
+    pub fn font(&self, w: Weight) -> &Font {
+        match w {
+            Weight::Regular => &self.fonts[0],
+            Weight::Medium => &self.fonts[1],
+            Weight::Semi => &self.fonts[2],
+        }
+    }
+
+    pub fn live(&self) -> bool {
+        self.layer == self.active
+    }
+    pub fn hover(&self, r: Rect) -> bool {
+        self.live() && r.contains(self.mouse)
+    }
+    /// A completed click: pressed and released inside `r`.
+    pub fn click(&self, r: Rect) -> bool {
+        self.live() && self.released && r.contains(self.mouse) && r.contains(self.press_at) && (self.mouse - self.press_at).length() < 12.0
+    }
+
+    /// Restricts drawing to a rectangle (logical pixels); `None` lifts it.
+    pub fn clip(&self, r: Option<Rect>) {
+        let gl = unsafe { get_internal_gl() };
+        gl.quad_gl.scissor(r.map(|r| ((r.x * self.u) as i32, (r.y * self.u) as i32, (r.w * self.u).ceil() as i32, (r.h * self.u).ceil() as i32)));
+    }
+
+    // ---------- shapes ----------
+
+    fn rr_points(&self, x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<Vec2> {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        let seg = ((r * self.u) / 2.0).clamp(3.0, 14.0) as usize;
+        let mut pts = Vec::with_capacity(seg * 4 + 4);
+        let corners = [(x + w - r, y + r, -90.0f32), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)];
+        for (cx, cy, a0) in corners {
+            for k in 0..=seg {
+                let a = (a0 + 90.0 * k as f32 / seg as f32).to_radians();
+                pts.push(vec2(cx + r * a.cos(), cy + r * a.sin()));
+            }
+        }
+        pts
+    }
+
+    /// Rounded rectangle with a vertical gradient (top colour to bottom colour).
+    pub fn rrect_grad(&self, x: f32, y: f32, w: f32, h: f32, r: f32, top: Color, bottom: Color) {
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let pts = self.rr_points(x, y, w, h, r);
+        let col = |p: Vec2| lerp_c(top, bottom, ((p.y - y) / h).clamp(0.0, 1.0));
+        let c = vec2(x + w / 2.0, y + h / 2.0);
+        let mut verts = vec![Vertex::new(c.x * self.u, c.y * self.u, 0.0, 0.0, 0.0, col(c))];
+        for p in &pts {
+            verts.push(Vertex::new(p.x * self.u, p.y * self.u, 0.0, 0.0, 0.0, col(*p)));
+        }
+        let n = pts.len() as u16;
+        let mut idx = Vec::with_capacity(pts.len() * 3);
+        for i in 0..n {
+            idx.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
+        }
+        draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+    }
+
+    pub fn rrect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+        self.rrect_grad(x, y, w, h, r, c, c);
+    }
+
+    /// Rounded outline of thickness `t`, drawn inside the rectangle.
+    pub fn rrect_line(&self, x: f32, y: f32, w: f32, h: f32, r: f32, t: f32, c: Color) {
+        let outer = self.rr_points(x, y, w, h, r);
+        let inner = self.rr_points(x + t, y + t, w - 2.0 * t, h - 2.0 * t, (r - t).max(0.0));
+        if outer.len() != inner.len() {
+            // radius clamped differently: fall back to straight lines
+            for i in 0..outer.len() {
+                let a = outer[i] * self.u;
+                let b = outer[(i + 1) % outer.len()] * self.u;
+                draw_line(a.x, a.y, b.x, b.y, t * self.u, c);
+            }
+            return;
+        }
+        let n = outer.len();
+        let mut verts = Vec::with_capacity(n * 2);
+        for i in 0..n {
+            verts.push(Vertex::new(outer[i].x * self.u, outer[i].y * self.u, 0.0, 0.0, 0.0, c));
+            verts.push(Vertex::new(inner[i].x * self.u, inner[i].y * self.u, 0.0, 0.0, 0.0, c));
+        }
+        let mut idx = Vec::with_capacity(n * 6);
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (a, b, cc, d) = (2 * i as u16, 2 * i as u16 + 1, 2 * j as u16, 2 * j as u16 + 1);
+            idx.extend_from_slice(&[a, b, cc, b, d, cc]);
+        }
+        draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
+    }
+
+    /// Frosted glass card with a hairline border and a soft top highlight.
+    pub fn glass(&self, x: f32, y: f32, w: f32, h: f32, r: f32) {
+        self.shadow(x, y, w, h, r, 0.35);
+        self.rrect_grad(x, y, w, h, r, Color::new(0.06, 0.09, 0.22, 0.86), Color::new(0.02, 0.04, 0.12, 0.90));
+        self.rrect_line(x, y, w, h, r, 1.0, GLASS_LINE);
+        self.rrect_grad(x + 1.0, y + 1.0, w - 2.0, (h * 0.4).min(60.0), r, Color::new(1.0, 1.0, 1.0, 0.05), Color::new(1.0, 1.0, 1.0, 0.0));
+    }
+
+    /// Cheap soft shadow: a few expanding translucent layers.
+    pub fn shadow(&self, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
+        for k in 1..=5 {
+            let g = k as f32 * 3.0;
+            self.rrect(x - g, y - g * 0.4 + 5.0, w + 2.0 * g, h + g * 1.4, r + g, Color::new(0.0, 0.0, 0.0, a * 0.09));
+        }
+    }
+
+    pub fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
+        draw_circle(x * self.u, y * self.u, r * self.u, c);
+    }
+    pub fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
+        draw_rectangle(x * self.u, y * self.u, w * self.u, h * self.u, c);
+    }
+    pub fn line(&self, x1: f32, y1: f32, x2: f32, y2: f32, t: f32, c: Color) {
+        draw_line(x1 * self.u, y1 * self.u, x2 * self.u, y2 * self.u, t * self.u, c);
+    }
+
+    // ---------- text ----------
+
+    pub fn measure(&self, s: &str, size: f32, w: Weight) -> f32 {
+        let px = (size * self.u).round().max(1.0) as u16;
+        measure_text(s, Some(self.font(w)), px, 1.0).width / self.u
+    }
+
+    /// Draws text with its top-left at (x, y) (y is the top of the line box).
+    pub fn text(&self, s: &str, x: f32, y: f32, size: f32, w: Weight, c: Color) {
+        let px = (size * self.u).round().max(1.0) as u16;
+        // baseline ~ 0.8 of the font size below the top for Readex Pro
+        draw_text_ex(s, (x * self.u).round(), ((y + size * 0.86) * self.u).round(), TextParams { font: Some(self.font(w)), font_size: px, font_scale: 1.0, color: c, ..Default::default() });
+    }
+    pub fn text_c(&self, s: &str, cx: f32, y: f32, size: f32, w: Weight, c: Color) {
+        let tw = self.measure(s, size, w);
+        self.text(s, cx - tw / 2.0, y, size, w, c);
+    }
+    pub fn text_r(&self, s: &str, rx: f32, y: f32, size: f32, w: Weight, c: Color) {
+        let tw = self.measure(s, size, w);
+        self.text(s, rx - tw, y, size, w, c);
+    }
+    /// Word-wraps text into lines no wider than `maxw`; returns the height used.
+    pub fn text_wrap(&self, s: &str, x: f32, y: f32, maxw: f32, size: f32, lh: f32, w: Weight, c: Color) -> f32 {
+        let lines = self.wrap(s, maxw, size, w);
+        for (i, l) in lines.iter().enumerate() {
+            self.text(l, x, y + i as f32 * lh, size, w, c);
+        }
+        lines.len() as f32 * lh
+    }
+    pub fn wrap(&self, s: &str, maxw: f32, size: f32, w: Weight) -> Vec<String> {
+        let mut lines = vec![];
+        let mut cur = String::new();
+        for word in s.split(' ') {
+            let trial = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            if self.measure(&trial, size, w) > maxw && !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+                cur = word.to_string();
+            } else {
+                cur = trial;
+            }
+        }
+        if !cur.is_empty() {
+            lines.push(cur);
+        }
+        lines
+    }
+
+    // ---------- icons ----------
+
+    pub fn icon(&mut self, i: Icon, x: f32, y: f32, size: f32, c: Color) {
+        let px = (size * self.u).round().max(4.0) as u32;
+        let key = (i, [(c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255], px);
+        let tex = self.icons.entry(key).or_insert_with(|| {
+            let hex = format!("#{:02x}{:02x}{:02x}", key.1[0], key.1[1], key.1[2]);
+            art::texture(&art::icon_svg(i, &hex), px, px)
+        });
+        draw_texture_ex(tex, (x * self.u).round(), (y * self.u).round(), Color::new(1.0, 1.0, 1.0, c.a), DrawTextureParams { dest_size: Some(vec2(px as f32, px as f32)), ..Default::default() });
+    }
+
+    // ---------- widgets ----------
+
+    /// A pill button. Returns true when clicked.
+    pub fn button(&mut self, r: Rect, label: &str, icon: Option<Icon>, style: Style) -> bool {
+        let hov = self.hover(r);
+        if hov {
+            self.hand = true;
+        }
+        let pressed = hov && self.down;
+        let rad = r.h / 2.0;
+        let y = r.y + if pressed { 1.0 } else { 0.0 };
+        let fg = match style {
+            Style::Gold => {
+                self.shadow(r.x, y, r.w, r.h, rad, 0.25);
+                let (t, b) = if hov { (rgba("#ffe39a", 1.0), rgba("#e7b24a", 1.0)) } else { (rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0)) };
+                self.rrect_grad(r.x, y, r.w, r.h, rad, t, b);
+                self.rrect_grad(r.x + 1.0, y + 1.0, r.w - 2.0, r.h * 0.45, rad, Color::new(1.0, 1.0, 1.0, 0.28), Color::new(1.0, 1.0, 1.0, 0.0));
+                INK
+            }
+            Style::Glass => {
+                let a = if hov { 0.16 } else { 0.08 };
+                self.rrect(r.x, y, r.w, r.h, rad, Color::new(1.0, 1.0, 1.0, a));
+                self.rrect_line(r.x, y, r.w, r.h, rad, 1.0, Color::new(1.0, 1.0, 1.0, if hov { 0.22 } else { 0.12 }));
+                TEXT
+            }
+            Style::Ghost => {
+                if hov {
+                    self.rrect(r.x, y, r.w, r.h, rad, Color::new(1.0, 1.0, 1.0, 0.10));
+                }
+                TEXT
+            }
+        };
+        let size = (r.h * 0.40).clamp(12.0, 17.0);
+        let isz = (r.h * 0.5).clamp(14.0, 22.0);
+        let tw = if label.is_empty() { 0.0 } else { self.measure(label, size, Weight::Medium) };
+        let gap = if icon.is_some() && !label.is_empty() { 8.0 } else { 0.0 };
+        let total = tw + gap + if icon.is_some() { isz } else { 0.0 };
+        let mut x = r.x + (r.w - total) / 2.0;
+        if let Some(i) = icon {
+            self.icon(i, x, y + (r.h - isz) / 2.0, isz, fg);
+            x += isz + gap;
+        }
+        if !label.is_empty() {
+            self.text(label, x, y + (r.h - size * 1.2) / 2.0 + size * 0.06, size, Weight::Medium, fg);
+        }
+        let c = self.click(r);
+        if c {
+            self.sounds_clicked = true;
+        }
+        c
+    }
+
+    /// Segmented choice (e.g. Easy / Medium / Hard). Returns the clicked index.
+    pub fn segmented(&mut self, r: Rect, items: &[&str], sel: usize) -> Option<usize> {
+        self.rrect(r.x, r.y, r.w, r.h, r.h / 2.0, Color::new(0.0, 0.0, 0.0, 0.28));
+        self.rrect_line(r.x, r.y, r.w, r.h, r.h / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        let n = items.len() as f32;
+        let iw = (r.w - 6.0) / n;
+        let mut out = None;
+        for (i, it) in items.iter().enumerate() {
+            let cell = Rect::new(r.x + 3.0 + i as f32 * iw, r.y + 3.0, iw, r.h - 6.0);
+            let hov = self.hover(cell);
+            if hov {
+                self.hand = true;
+            }
+            if i == sel {
+                self.rrect_grad(cell.x, cell.y, cell.w, cell.h, cell.h / 2.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
+            } else if hov {
+                self.rrect(cell.x, cell.y, cell.w, cell.h, cell.h / 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
+            }
+            let size = (cell.h * 0.46).clamp(11.0, 15.0);
+            self.text_c(it, cell.x + cell.w / 2.0, cell.y + (cell.h - size * 1.2) / 2.0 + 1.0, size, Weight::Medium, if i == sel { INK } else { MUTED });
+            if self.click(cell) {
+                out = Some(i);
+                self.sounds_clicked = true;
+            }
+        }
+        out
+    }
+
+    /// On/off switch with a label to its left. Returns true when toggled.
+    pub fn toggle(&mut self, r: Rect, label: &str, sub: &str, on: bool) -> bool {
+        let hov = self.hover(r);
+        if hov {
+            self.hand = true;
+        }
+        self.text(label, r.x, r.y + if sub.is_empty() { (r.h - 18.0) / 2.0 } else { 2.0 }, 15.0, Weight::Medium, TEXT);
+        if !sub.is_empty() {
+            self.text(sub, r.x, r.y + 22.0, 12.5, Weight::Regular, MUTED);
+        }
+        let (sw, sh) = (46.0, 26.0);
+        let sx = r.x + r.w - sw;
+        let sy = r.y + (r.h - sh) / 2.0;
+        if on {
+            self.rrect_grad(sx, sy, sw, sh, sh / 2.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
+        } else {
+            self.rrect(sx, sy, sw, sh, sh / 2.0, Color::new(1.0, 1.0, 1.0, 0.14));
+        }
+        let kx = if on { sx + sw - sh + 3.0 } else { sx + 3.0 };
+        self.circle(kx + (sh - 6.0) / 2.0, sy + sh / 2.0, (sh - 6.0) / 2.0, WHITE);
+        let c = self.click(r);
+        if c {
+            self.sounds_clicked = true;
+        }
+        c
+    }
+}
+
+pub fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+pub fn fmt_time(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+pub fn fmt_num(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if n < 0 {
+        format!("-{out}")
+    } else {
+        out
+    }
+}

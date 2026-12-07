@@ -1,0 +1,864 @@
+//! The per-frame loop, the card table (drawing, taps, drags), toasts,
+//! confetti, the shuffle loader and the scripted self-test.
+
+use crate::app::*;
+use crate::art::{self, Icon};
+use crate::layout::{self, Loc, SlotIcon, SlotKind};
+use crate::sound::Sfx;
+use crate::ui::*;
+use aurora_core::cards::{rank, Card};
+use aurora_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move};
+use macroquad::prelude::*;
+
+/// Saves the window as a PNG (opaque, whatever the framebuffer's alpha says).
+fn save_png(path: &str) {
+    let mut img = get_screen_data();
+    for px in img.bytes.chunks_exact_mut(4) {
+        px[3] = 255;
+    }
+    img.export_png(path);
+}
+
+fn hint_pulse(t: f64) -> f32 {
+    let t = t as f32;
+    let fade = (1.0 - ((t - 1.3) / 0.4).max(0.0)).clamp(0.0, 1.0);
+    (0.55 + 0.45 * (t * 9.0).sin().abs()) * fade
+}
+
+impl App {
+    pub async fn frame(&mut self) {
+        self.now = get_time();
+        self.load_sounds().await;
+        let blocking = self.modal.is_some() || self.pending.is_some();
+        self.ui.begin(blocking);
+        if self.ui.w <= 1.0 || self.ui.h <= 1.0 {
+            return;
+        }
+        self.poll_pending();
+        self.run_solver();
+        self.run_events();
+        self.keys();
+        self.draw_felt();
+
+        if !self.home && self.play.is_some() {
+            self.update_geometry();
+            self.ensure_cards();
+            self.table_input();
+            self.update_views();
+            self.draw_table();
+            self.hud();
+        } else {
+            self.ensure_cards();
+            self.home_screen();
+        }
+        self.ui.layer = Layer::Modal;
+        self.draw_modal();
+        self.ui.layer = Layer::Base;
+        self.draw_confetti();
+        self.draw_toasts();
+        self.draw_loader();
+        if self.ui.sounds_clicked {
+            self.sfx(Sfx::Button);
+        }
+        use macroquad::miniquad::{window::set_mouse_cursor, CursorIcon};
+        set_mouse_cursor(if self.ui.hand { CursorIcon::Pointer } else { CursorIcon::Default });
+        self.run_script();
+    }
+
+    fn draw_felt(&mut self) {
+        let key = self.prog.settings.felt.clone();
+        if self.felt.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.felt = Some((key.clone(), art::texture(&art::felt_svg(&key), 512, 512)));
+        }
+        clear_background(BLACK);
+        let (_, t) = self.felt.as_ref().unwrap();
+        draw_texture_ex(t, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(screen_width(), screen_height())), ..Default::default() });
+    }
+
+    fn keys(&mut self) {
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper);
+        if is_key_pressed(KeyCode::F11) {
+            self.fullscreen = !self.fullscreen;
+            set_fullscreen(self.fullscreen);
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            if self.modal.is_some() {
+                self.close_modal();
+            } else if !self.home && self.play.is_some() {
+                self.go_home();
+            } else if self.fullscreen {
+                self.fullscreen = false;
+                set_fullscreen(false);
+            }
+            return;
+        }
+        if self.modal.is_some() || self.pending.is_some() || self.home || self.play.is_none() {
+            return;
+        }
+        if ctrl && is_key_pressed(KeyCode::Z) {
+            self.undo();
+        } else if is_key_pressed(KeyCode::H) {
+            self.hint();
+        } else if is_key_pressed(KeyCode::N) {
+            let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
+            self.open_modal(Modal::NewGame(k));
+        } else if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
+            self.tap_stock();
+        }
+    }
+
+    fn reject(&mut self, id: Option<u8>) {
+        self.sfx(Sfx::Invalid);
+        let now = self.now;
+        if let (Some(id), Some(p)) = (id, self.play.as_mut()) {
+            p.shake = Some((id, now));
+        }
+    }
+
+    fn tap_card(&mut self, id: u8, loc: Loc) {
+        let Some(p) = &self.play else { return };
+        match &p.game {
+            Game::Klondike(st) => {
+                let Some(from) = layout::k_from(loc) else { return };
+                match klondike::best_move_for(st, from) {
+                    Some(mv) => {
+                        self.do_move(Move::K(mv), false, false);
+                    }
+                    None => self.reject(Some(id)),
+                }
+            }
+            Game::Pyramid(st) => {
+                let r = match loc {
+                    Loc::Pyr(pos) => pyramid::Ref::Pyr(pos),
+                    Loc::PWaste => pyramid::Ref::Waste,
+                    Loc::PStock => pyramid::Ref::Stock,
+                    _ => return,
+                };
+                let avail = match r {
+                    pyramid::Ref::Pyr(_) => pyramid::is_legal(st, &pyramid::Move::King(r)) || pyramid::is_available(st, r),
+                    pyramid::Ref::Waste | pyramid::Ref::Stock => true,
+                };
+                if !avail {
+                    self.reject(Some(id));
+                    return;
+                }
+                if rank(id as Card) == 13 {
+                    self.do_move(Move::P(pyramid::Move::King(r)), false, false);
+                    return;
+                }
+                let sel = p.sel;
+                if sel.is_some_and(|(sid, _)| sid == id) {
+                    self.play.as_mut().unwrap().sel = None;
+                    return;
+                }
+                if let Some((_, sref)) = sel {
+                    let mv = pyramid::Move::Pair(sref, r);
+                    if pyramid::is_legal(st, &mv) {
+                        self.do_move(Move::P(mv), false, false);
+                        return;
+                    }
+                    self.reject(Some(id));
+                }
+                self.play.as_mut().unwrap().sel = Some((id, r));
+                self.sfx(Sfx::Select);
+            }
+            Game::Tripeaks(_) => {
+                if let Loc::Peak(pos) = loc {
+                    let mv = Move::T(tripeaks::Move::Play(pos));
+                    if p.game.is_legal(&mv) {
+                        self.do_move(mv, false, false);
+                    } else {
+                        self.reject(Some(id));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The topmost card under a point (logical pixels).
+    fn card_at(&self, pt: Vec2) -> Option<u8> {
+        let (w, h) = (self.geo.w, self.geo.h);
+        let mut order: Vec<usize> = (0..52).collect();
+        order.sort_by_key(|&i| self.views[i].z);
+        order
+            .into_iter()
+            .rev()
+            .find(|&i| {
+                let v = self.views[i].cur;
+                pt.x >= v.x && pt.x <= v.x + w && pt.y >= v.y && pt.y <= v.y + h
+            })
+            .map(|i| i as u8)
+    }
+
+    fn table_input(&mut self) {
+        if !self.ui.live() {
+            return;
+        }
+        let m = self.ui.mouse;
+        let Some(p) = &self.play else { return };
+        if p.finished || p.auto || self.now < self.celebrating_until {
+            self.drag = None;
+            return;
+        }
+        // the bottom toolbar takes its own clicks
+        if self.ui.pressed && m.y > self.table_y && m.y < self.ui.h - tool_bar_h(self.ui.w) {
+            match self.card_at(m) {
+                None => {
+                    let (_, slots) = layout::layout(&p.game, &self.geo);
+                    // Pyramid draws from its button; the other games from the stock slot
+                    let pyr = matches!(p.game, Game::Pyramid(_));
+                    let hit = slots.iter().any(|s| match s.kind {
+                        SlotKind::DrawButton => self.draw_button_rect(s).contains(m),
+                        SlotKind::Stock if !pyr => Rect::new(s.x, s.y + self.table_y, self.geo.w, self.geo.h).contains(m),
+                        _ => false,
+                    });
+                    if hit {
+                        self.tap_stock();
+                    }
+                }
+                Some(id) => {
+                    let Some(loc) = layout::locate(&p.game, id) else { return };
+                    if loc == Loc::Stock {
+                        self.tap_stock();
+                        return;
+                    }
+                    let mut d = Drag { id, loc, cards: vec![], start: vec![], press: m, active: false, delta: Vec2::ZERO };
+                    if let (Game::Klondike(st), Some(from)) = (&p.game, layout::k_from(loc)) {
+                        if let Some(cs) = klondike::pickup(st, from) {
+                            d.start = cs.iter().map(|&c| self.views[c as usize].cur).collect();
+                            d.cards = cs;
+                        }
+                    }
+                    self.drag = Some(d);
+                }
+            }
+        }
+        let mut picked = false;
+        if let Some(d) = &mut self.drag {
+            d.delta = m - d.press;
+            if !d.active && !d.cards.is_empty() && d.delta.length() >= 6.0 && self.ui.down {
+                d.active = true;
+                picked = true;
+            }
+        }
+        if picked {
+            self.sfx(Sfx::Pick);
+        }
+        if self.ui.released {
+            let Some(d) = self.drag.take() else { return };
+            if !d.active {
+                self.tap_card(d.id, d.loc);
+                return;
+            }
+            let dropped: Vec<Vis> = d.start.iter().map(|s| Vis { x: s.x + d.delta.x, y: s.y + d.delta.y, ..*s }).collect();
+            if let (Some(to), Some(from)) = (self.drop_target(&d), layout::k_from(d.loc)) {
+                let mv = Move::K(klondike::Move::Move { from, to });
+                if self.play.as_ref().unwrap().game.is_legal(&mv) {
+                    // settle from where the cards were let go
+                    for (i, &c) in d.cards.iter().enumerate() {
+                        self.views[c as usize].cur = dropped[i];
+                    }
+                    self.do_move(mv, false, false);
+                    return;
+                }
+            }
+            self.sfx(Sfx::Invalid);
+            let dur = self.motion();
+            for (i, &c) in d.cards.iter().enumerate() {
+                let now = self.now;
+                let v = &mut self.views[c as usize];
+                v.cur = dropped[i];
+                v.anim = Some(Anim { from: dropped[i], to: v.target, t0: now, dur });
+            }
+        }
+    }
+
+    fn drop_target(&self, d: &Drag) -> Option<klondike::To> {
+        let Game::Klondike(st) = &self.play.as_ref()?.game else { return None };
+        let g = &self.geo;
+        let s = d.start[0];
+        let r = Rect::new(s.x + d.delta.x, s.y + d.delta.y, g.w, g.h);
+        let overlap = |b: Rect| (r.right().min(b.right()) - r.x.max(b.x)).max(0.0) * (r.bottom().min(b.bottom()) - r.y.max(b.y)).max(0.0);
+        let mut best = None;
+        let mut best_a = 0.0;
+        for i in 0..7 {
+            if matches!(d.loc, Loc::KTab(j, _) if j == i) {
+                continue;
+            }
+            let y = st.tableau[i].last().map_or(g.tab_y + self.table_y, |&c| self.views[c as usize].target.y);
+            let a = overlap(Rect::new(g.col_x(i), y, g.w, g.h));
+            if a > best_a {
+                best_a = a;
+                best = Some(klondike::To::Tab(i));
+            }
+        }
+        if d.cards.len() == 1 {
+            for f in 0..4 {
+                let a = overlap(Rect::new(g.top_x(g.found_col(f)), g.top_y + self.table_y, g.w, g.h));
+                if a > best_a {
+                    best_a = a;
+                    best = Some(klondike::To::Found);
+                }
+            }
+        }
+        best
+    }
+
+    // ---------- drawing ----------
+
+    /// One card at (x, y), `w` wide, rotated `rot` degrees; `face` 0 = back, 1 = face.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_card_tex(&self, id: u8, x: f32, y: f32, w: f32, rot: f32, face: f32, lift: f32, alpha: f32) {
+        let Some(cs) = &self.cards else { return };
+        let u = self.ui.u;
+        let h = w * 1.4;
+        let sx = (face * std::f32::consts::PI).cos().abs().max(0.02);
+        let tex = if face > 0.5 { &cs.faces[id as usize] } else { &cs.back };
+        let cx = x + w / 2.0;
+        let cy = y + h / 2.0 - lift;
+        let sw = w * 330.0 / 250.0 * sx;
+        let sh = h * 430.0 / 350.0;
+        let so = 1.0 + lift * 0.8;
+        draw_texture_ex(
+            &cs.shadow,
+            (cx - sw / 2.0) * u,
+            (cy - sh / 2.0 + so) * u,
+            Color::new(1.0, 1.0, 1.0, alpha * (0.55 + lift * 0.04).min(0.9)),
+            DrawTextureParams { dest_size: Some(vec2(sw * u, sh * u)), rotation: rot.to_radians(), ..Default::default() },
+        );
+        let dw = w * sx;
+        let snap = rot == 0.0 && sx > 0.999;
+        let (px, py) = ((cx - dw / 2.0) * u, (cy - h / 2.0) * u);
+        draw_texture_ex(
+            tex,
+            if snap { px.round() } else { px },
+            if snap { py.round() } else { py },
+            Color::new(1.0, 1.0, 1.0, alpha),
+            DrawTextureParams { dest_size: Some(vec2(dw * u, h * u)), rotation: rot.to_radians(), ..Default::default() },
+        );
+    }
+
+    /// Pyramid's draw button: a square between the stock and the waste (screen pixels).
+    fn draw_button_rect(&self, s: &layout::Slot) -> Rect {
+        let g = self.geo;
+        let bw = g.w * 0.75;
+        Rect::new(s.x, s.y + self.table_y + (g.h - bw) / 2.0, bw, bw)
+    }
+
+    /// The Pyramid pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the top-right corner
+    /// of the table, shrunk if needed so it stays clear of the pyramid. `sel` lights the
+    /// row of the selected card.
+    fn pairs_chart(&self, sel: Option<usize>) {
+        const ROWS: [(&str, &str); 7] = [("K", ""), ("Q", "A"), ("J", "2"), ("10", "3"), ("9", "4"), ("8", "5"), ("7", "6")];
+        let Some(p) = &self.play else { return };
+        let Game::Pyramid(st) = &p.game else { return };
+        let g = self.geo;
+        let cards: Vec<Rect> = (0..28).filter(|&i| !st.removed[i]).map(|i| {
+            let v = self.views[st.pyr[i] as usize].target;
+            Rect::new(v.x, v.y, g.w, g.h)
+        }).collect();
+        let w = self.ui.w;
+        let margin = if w < 640.0 { 6.0 } else { 12.0 };
+        let top = self.table_y + margin;
+        let mut rh = if w < 640.0 { 19.0 } else { 24.0 };
+        let rect_for = |rh: f32| {
+            let pw = rh * 2.9;
+            Rect::new(w - margin - pw, top, pw, rh * 7.0 + rh * 0.5)
+        };
+        while rh > 13.0 && cards.iter().any(|c| c.overlaps(&rect_for(rh))) {
+            rh -= 1.0;
+        }
+        let r = rect_for(rh);
+        let rad = rh * 0.35;
+        self.ui.rrect(r.x, r.y, r.w, r.h, rad, Color::new(0.0, 0.05, 0.03, 0.45));
+        self.ui.rrect_line(r.x, r.y, r.w, r.h, rad, 1.5, Color::new(1.0, 1.0, 1.0, 0.35));
+        let fs = rh * 0.68;
+        let y0 = r.y + rh * 0.25;
+        for (i, (a, b)) in ROWS.iter().enumerate() {
+            let y = y0 + i as f32 * rh;
+            if sel == Some(i) {
+                self.ui.rrect(r.x + 3.0, y + 1.0, r.w - 6.0, rh - 2.0, rad * 0.6, with_alpha(GILT, 0.30));
+            }
+            if i > 0 {
+                self.ui.rect(r.x + rh * 0.35, y, r.w - rh * 0.7, 1.0, Color::new(1.0, 1.0, 1.0, 0.28));
+            }
+            let col = if sel == Some(i) { GILT2 } else { WHITE };
+            let ty = y + (rh - fs * 1.25) / 2.0;
+            if b.is_empty() {
+                self.ui.text_c(a, r.x + r.w / 2.0, ty, fs, Weight::Medium, col);
+            } else {
+                self.ui.text_c(a, r.x + r.w * 0.3, ty, fs, Weight::Medium, col);
+                self.ui.text_c(b, r.x + r.w * 0.7, ty, fs, Weight::Medium, col);
+            }
+        }
+    }
+
+    fn draw_table(&mut self) {
+        let Some(p) = &self.play else { return };
+        let g = self.geo;
+        let ty = self.table_y;
+        let (_, slots) = layout::layout(&p.game, &g);
+        let r = g.w * 0.07;
+        // Pyramid and TriPeaks: a darker band behind the stock and waste row
+        if !matches!(p.game, Game::Klondike(_)) {
+            if let Some(st) = slots.iter().find(|s| s.kind == SlotKind::Stock) {
+                let pad = (g.h * 0.12).max(8.0);
+                let label = slots.iter().any(|s| !s.label.is_empty());
+                let by = st.y + ty - pad;
+                let bh = g.h + 2.0 * pad + if label { 16.0 } else { 0.0 };
+                let w = self.ui.w;
+                let bh = bh.min(self.ui.h - tool_bar_h(w) - by);
+                self.ui.rect(0.0, by, w, bh, Color::new(0.0, 0.0, 0.0, 0.20));
+                self.ui.rect(0.0, by, w, 1.0, Color::new(0.0, 0.0, 0.0, 0.18));
+                self.ui.rect(0.0, by + bh - 1.0, w, 1.0, Color::new(1.0, 1.0, 1.0, 0.06));
+            }
+        }
+        // Pyramid: the pairs that make 13, as a small chart in the table's top-right corner
+        if matches!(p.game, Game::Pyramid(_)) {
+            let sel_row = p.sel.map(|(id, _)| {
+                let r = rank(id as Card) as usize;
+                if r == 13 { 0 } else { r.min(13 - r) }
+            });
+            self.pairs_chart(sel_row);
+        }
+        for s in &slots {
+            let (x, y) = (s.x, s.y + ty);
+            if s.kind == SlotKind::DrawButton {
+                let b = self.draw_button_rect(s);
+                let on = s.icon != SlotIcon::Empty;
+                let hov = on && self.ui.hover(b);
+                if hov {
+                    self.ui.hand = true;
+                }
+                let br = b.w * 0.12;
+                self.ui.rrect(b.x, b.y, b.w, b.h, br, Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.04 }));
+                self.ui.rrect_line(b.x, b.y, b.w, b.h, br, 2.0, Color::new(1.0, 1.0, 1.0, if on { 0.55 } else { 0.18 }));
+                let isz = b.w * 0.62;
+                let icon = match s.icon {
+                    SlotIcon::Recycle => Icon::Recycle,
+                    SlotIcon::Empty => Icon::None,
+                    SlotIcon::Blank => Icon::Deal,
+                };
+                self.ui.icon(icon, b.x + (b.w - isz) / 2.0, b.y + (b.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, if on { 0.92 } else { 0.3 }));
+                if !s.label.is_empty() {
+                    let fs = (g.w * 0.14).clamp(11.0, 14.0);
+                    self.ui.text_c(&s.label, b.x + b.w / 2.0, y + g.h + 6.0, fs, Weight::Medium, Color::new(1.0, 1.0, 1.0, 0.72));
+                }
+                continue;
+            }
+            if s.kind == SlotKind::Stock && matches!(p.game, Game::Pyramid(_)) {
+                // an empty face-up stock: just an outline
+                self.ui.rrect_line(x, y, g.w, g.h, r, 1.5, Color::new(1.0, 1.0, 1.0, 0.12));
+                continue;
+            }
+            if s.kind == SlotKind::Waste && matches!(p.game, Game::Pyramid(_)) {
+                // the waste: a lit outline, ready for the next card
+                self.ui.rrect(x, y, g.w, g.h, r, Color::new(0.0, 0.0, 0.0, 0.12));
+                self.ui.rrect_line(x, y, g.w, g.h, r, 2.0, rgba("#7fe0c0", 0.55));
+                continue;
+            }
+            self.ui.rrect(x, y, g.w, g.h, r, Color::new(0.0, 0.0, 0.0, 0.16));
+            self.ui.rrect_line(x, y, g.w, g.h, r, 1.5, Color::new(1.0, 1.0, 1.0, 0.16));
+            let isz = g.w * 0.36;
+            match (s.kind, s.icon) {
+                (SlotKind::Stock, SlotIcon::Recycle) => self.ui.icon(Icon::Recycle, x + (g.w - isz) / 2.0, y + (g.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, 0.42)),
+                (SlotKind::Stock, SlotIcon::Empty) => self.ui.icon(Icon::None, x + (g.w - isz) / 2.0, y + (g.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, 0.22)),
+                (SlotKind::Found(Some(f)), _) => {
+                    let ss = g.w * 0.4;
+                    self.ui.icon(Icon::Suit(f as u8), x + (g.w - ss) / 2.0, y + (g.h - ss) / 2.0, ss, Color::new(1.0, 1.0, 1.0, 0.2));
+                }
+                _ => {}
+            }
+            if !s.label.is_empty() {
+                let fs = (g.w * 0.14).clamp(11.0, 14.0);
+                self.ui.text_c(&s.label, x + g.w / 2.0, y + g.h + 6.0, fs, Weight::Medium, Color::new(1.0, 1.0, 1.0, 0.72));
+            }
+        }
+        let hold = p.hint_hold && self.prog.settings.k_solver;
+        let hint_a = if hold { Some(hint_pulse((self.now - p.hint_t) % 1.2)) } else if self.now - p.hint_t < 1.7 { Some(hint_pulse(self.now - p.hint_t)) } else { None };
+        if let (true, Some(a)) = (p.hint_stock, hint_a) {
+            if let Some(s) = slots.iter().find(|s| s.kind == SlotKind::DrawButton) {
+                let b = self.draw_button_rect(s);
+                self.ui.rrect_line(b.x - 4.0, b.y - 4.0, b.w + 8.0, b.h + 8.0, b.w * 0.12 + 4.0, 3.0, with_alpha(GILT2, a));
+            } else if let Some(s) = slots.iter().find(|s| s.kind == SlotKind::Stock) {
+                self.ui.rrect_line(s.x - 4.0, s.y + ty - 4.0, g.w + 8.0, g.h + 8.0, r + 4.0, 3.0, with_alpha(GILT2, a));
+            }
+        }
+
+        // cards, back to front; moving cards ride above the rest
+        let dragging: Vec<u8> = self.drag.as_ref().filter(|d| d.active).map(|d| d.cards.clone()).unwrap_or_default();
+        let celebrating = self.now < self.celebrating_until;
+        let key = |i: usize| {
+            let v = &self.views[i];
+            if let Some(k) = dragging.iter().position(|&c| c as usize == i) {
+                return 100_000 + k as i32;
+            }
+            if v.anim.is_some_and(|a| self.now >= a.t0) || celebrating {
+                10_000 + v.z
+            } else {
+                v.z
+            }
+        };
+        let mut order: Vec<usize> = (0..52).collect();
+        order.sort_by_key(|&i| key(i));
+        let playable: Vec<u8> = match &p.game {
+            Game::Tripeaks(st) => tripeaks::playable(st).iter().map(|&i| st.cards[i]).collect(),
+            _ => vec![],
+        };
+        for i in order {
+            let v = self.views[i];
+            let mut vis = v.cur;
+            let mut lift = 0.0;
+            if let Some(k) = dragging.iter().position(|&c| c as usize == i) {
+                let d = self.drag.as_ref().unwrap();
+                vis.x = d.start[k].x + d.delta.x;
+                vis.y = d.start[k].y + d.delta.y;
+                lift = 6.0;
+            }
+            let selected = p.sel.is_some_and(|(sid, _)| sid as usize == i);
+            if selected {
+                lift = 5.0;
+            }
+            if let Some((sid, t0)) = p.shake {
+                if sid as usize == i && self.now - t0 < 0.4 {
+                    let t = ((self.now - t0) / 0.4) as f32;
+                    vis.x += (t * 28.0).sin() * 5.0 * (1.0 - t);
+                }
+            }
+            self.draw_card_tex(i as u8, vis.x, vis.y, g.w, vis.rot, vis.face, lift, 1.0);
+            let settled = v.anim.is_none() && !celebrating;
+            if selected {
+                self.ui.rrect_line(vis.x - 3.0, vis.y - lift - 3.0, g.w + 6.0, g.h + 6.0, r + 3.0, 3.0, GILT2);
+            } else if let (true, Some(a)) = (settled && p.hint_ids.contains(&(i as u8)), hint_a) {
+                self.ui.rrect_line(vis.x - 3.0, vis.y - 3.0, g.w + 6.0, g.h + 6.0, r + 3.0, 3.0, with_alpha(GILT2, a));
+            } else if settled && !p.finished && playable.contains(&(i as u8)) && vis.face > 0.5 {
+                self.ui.rrect_line(vis.x - 1.0, vis.y - 1.0, g.w + 2.0, g.h + 2.0, r + 1.0, 2.0, with_alpha(GILT, 0.5));
+            }
+        }
+    }
+
+    fn draw_confetti(&mut self) {
+        if self.confetti.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let dt = get_frame_time().min(0.05);
+        let (u, h) = (self.ui.u, self.ui.h);
+        for p in &mut self.confetti {
+            if now < p.t0 {
+                continue;
+            }
+            p.vy += 260.0 * dt;
+            p.vx *= 0.995;
+            p.x += p.vx * dt + (now as f32 * 3.0 + p.rot).sin() * 0.6;
+            p.y += p.vy * dt;
+            p.rot += p.vr * dt;
+            let squash = (p.rot * 2.0).cos().abs().max(0.2);
+            draw_rectangle_ex(p.x * u, p.y * u, p.w * u, p.h * squash * u, DrawRectangleParams { rotation: p.rot, color: p.color, offset: vec2(0.5, 0.5) });
+        }
+        self.confetti.retain(|p| p.y < h + 40.0);
+    }
+
+    fn draw_toasts(&mut self) {
+        let now = self.now;
+        let mut y = if self.home || self.play.is_none() { 20.0 } else { self.table_y + 10.0 };
+        let items: Vec<(String, String, Icon, bool, f32)> = self
+            .toasts
+            .iter()
+            .map(|t| {
+                let age = (now - t.t0) as f32;
+                let a = (age / 0.2).min(1.0).min(((t.dur as f32 - age) / 0.3).max(0.0));
+                (t.title.clone(), t.text.clone(), t.icon, t.gold, a)
+            })
+            .collect();
+        for (title, text, icon, gold, a) in items {
+            let w = (self.ui.measure(&title, 15.0, Weight::Semi).max(self.ui.measure(&text, 13.0, Weight::Regular)) + 86.0).min(self.ui.w - 24.0);
+            let x = (self.ui.w - w) / 2.0;
+            let yy = y - (1.0 - a) * 12.0;
+            self.ui.shadow(x, yy, w, 58.0, 18.0, 0.4 * a);
+            self.ui.rrect_grad(x, yy, w, 58.0, 18.0, Color::new(0.07, 0.10, 0.24, 0.96 * a), Color::new(0.03, 0.05, 0.14, 0.96 * a));
+            self.ui.rrect_line(x, yy, w, 58.0, 18.0, 1.0, if gold { with_alpha(GILT, 0.6 * a) } else { Color::new(1.0, 1.0, 1.0, 0.12 * a) });
+            self.ui.circle(x + 30.0, yy + 29.0, 17.0, if gold { with_alpha(GILT, 0.18 * a) } else { Color::new(1.0, 1.0, 1.0, 0.08 * a) });
+            self.ui.icon(icon, x + 19.0, yy + 18.0, 22.0, with_alpha(if gold { GILT2 } else { TEXT }, a));
+            self.ui.text(&title, x + 58.0, yy + 10.0, 15.0, Weight::Semi, with_alpha(if gold { GILT2 } else { TEXT }, a));
+            self.ui.text(&text, x + 58.0, yy + 31.0, 13.0, Weight::Regular, with_alpha(MUTED, a));
+            y += 66.0;
+        }
+    }
+
+    fn draw_loader(&mut self) {
+        let Some(p) = &self.pending else { return };
+        let t = (self.now - p.t0) as f32;
+        let a = (t / 0.15).min(1.0);
+        self.ui.rect(0.0, 0.0, self.ui.w, self.ui.h, Color::new(0.01, 0.02, 0.07, 0.55 * a));
+        let (cx, cy) = (self.ui.w / 2.0, self.ui.h / 2.0 - 20.0);
+        let cw = 64.0;
+        for k in 0..5 {
+            let ph = t * 5.0 - k as f32 * 0.5;
+            let off = (ph.sin() * 0.5 + 0.5) * 34.0 * if k % 2 == 0 { 1.0 } else { -1.0 };
+            self.draw_card_tex(51, cx - cw / 2.0 + off, cy - cw * 0.7, cw, ph.sin() * 6.0, 0.0, 2.0, a);
+        }
+        self.ui.text_c("Shuffling…", cx, cy + cw * 0.85, 17.0, Weight::Medium, with_alpha(TEXT, a));
+    }
+
+    // ---------- scripted runs (self-test and screenshots) ----------
+
+    fn run_script(&mut self) {
+        let Some(script) = self.script.clone() else { return };
+        let now = self.now;
+        match script {
+            Script::SelfTest { out, step, t } => match step {
+                0 => {
+                    self.new_game(GameKind::Klondike, Difficulty::Easy, None);
+                    self.script = Some(Script::SelfTest { out, step: 1, t: now });
+                }
+                1 if self.play.is_some() && now - t > 2.5 => {
+                    let mv = self.play.as_ref().unwrap().game.hint();
+                    if !mv.is_some_and(|m| self.do_move(m, false, false)) {
+                        eprintln!("selftest: the first hint move failed");
+                        self.exit_code = 1;
+                    }
+                    self.script = Some(Script::SelfTest { out, step: 2, t: now });
+                }
+                2 if now - t > 0.8 => {
+                    if let Some(o) = &out {
+                        save_png(o);
+                    }
+                    let p = self.play.as_ref().unwrap();
+                    let cards_ok = self.cards.as_ref().is_some_and(|c| c.faces.len() == 52);
+                    let sounds = crate::sound::render(Sfx::Win).len();
+                    println!("selftest ok: dealt {} (seed {}), {} move(s), card art {}, {} samples of sound", p.kind().name(), p.game.seed(), p.game.moves(), if cards_ok { "ready" } else { "MISSING" }, sounds);
+                    if !cards_ok || p.game.moves() == 0 || sounds == 0 {
+                        self.exit_code = 1;
+                    }
+                    self.quit = true;
+                }
+                _ if now > 40.0 => {
+                    eprintln!("selftest: timed out at step {step}");
+                    self.exit_code = 1;
+                    self.quit = true;
+                }
+                _ => {}
+            },
+            Script::Shot { scene, out, step, t } => {
+                let next = |s: &mut App, st: u32| s.script = Some(Script::Shot { scene: scene.clone(), out: out.clone(), step: st, t: now });
+                match step {
+                    0 => {
+                        let kind = match scene.as_str() {
+                            "pyramid" | "pyramid-win" | "pyramid-mid" => Some(GameKind::Pyramid),
+                            "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
+                            "klondike" | "win" | "stuck" | "newgame" | "klondike-mid" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "solver-win" => Some(GameKind::Klondike),
+                            "klondike-options" => {
+                                // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
+                                let s = &mut self.prog.settings;
+                                (s.k_compact, s.k_right, s.k_draw, s.k_scoring) = (true, true, 3, klondike::Scoring::Vegas);
+                                Some(GameKind::Klondike)
+                            }
+                            _ => None,
+                        };
+                        if let Some(k) = kind {
+                            self.new_game(k, Difficulty::Easy, None);
+                        } else {
+                            match scene.as_str() {
+                                "today" => self.scroll = 1.0e6,
+                                "settings" => self.open_modal(Modal::Settings { confirm_reset: false }),
+                                "settings-klondike" => {
+                                    self.open_modal(Modal::Settings { confirm_reset: false });
+                                    self.modal_scroll = 300.0;
+                                }
+                                "menu" => self.open_modal(Modal::Menu { in_game: false }),
+                                "stats" => self.open_modal(Modal::Stats),
+                                "achievements" => self.open_modal(Modal::Achievements { tab: 0 }),
+                                "calendar" => {
+                                    let d = self.today;
+                                    self.open_modal(Modal::Calendar { y: d.y, m: d.m, sel: d })
+                                }
+                                _ => {}
+                            }
+                        }
+                        next(self, 1);
+                    }
+                    1 if now - t > 2.6 => {
+                        if self.play.is_some() {
+                            match scene.as_str() {
+                                "win" | "solver-win" | "pyramid-win" | "tripeaks-win" => {
+                                    if scene == "solver-win" {
+                                        // deals start with the solver off: switch it on, then the win must earn nothing
+                                        assert!(!self.prog.settings.k_solver, "a new deal must start with the solver off");
+                                        self.prog.settings.k_solver = true;
+                                        self.run_solver();
+                                    }
+                                    let sol = self.play.as_ref().unwrap().game.solve(200_000).unwrap_or_default();
+                                    let p = self.play.as_mut().unwrap();
+                                    for m in sol {
+                                        p.history.push(p.game.clone());
+                                        p.game.apply(&m);
+                                    }
+                                    p.started = true;
+                                    p.elapsed_base = 154.0;
+                                    self.dirty = true;
+                                    self.later(0.1, Event::Finish);
+                                }
+                                // the win card pattern on its own (AURORA_CELEBRATION picks which)
+                                "celebrate" | "celebrate-exit" => self.celebrate(),
+                                "pyramid-mid" => {
+                                    // turn three cards, then tap the stock's face-up card to select it
+                                    for _ in 0..3 {
+                                        self.tap_stock();
+                                    }
+                                    if let Some(Game::Pyramid(st)) = self.play.as_ref().map(|p| &p.game) {
+                                        if let Some(&id) = st.stock.last() {
+                                            self.tap_card(id, Loc::PStock);
+                                        }
+                                    }
+                                }
+                                "klondike-mid" => {
+                                    for _ in 0..14 {
+                                        let m = self.play.as_ref().unwrap().game.hint();
+                                        if let Some(m) = m {
+                                            self.do_move(m, true, true);
+                                        }
+                                    }
+                                    self.hint();
+                                }
+                                "newgame" => self.open_modal(Modal::NewGame(GameKind::Klondike)),
+                                "klondike-options" => self.prog.settings.k_solver = true,
+                                "stuck" => self.open_modal(Modal::Stuck),
+                                _ => {}
+                            }
+                        }
+                        next(self, 2);
+                    }
+                    2 if now - t > if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
+                        save_png(&out);
+                        println!("saved {out}");
+                        if scene == "solver-win" {
+                            let st = self.prog.stats(GameKind::Klondike);
+                            let (xp, ach) = (self.prog.xp, self.prog.achievements.len());
+                            let ok = xp == 0 && ach == 0 && st.played == 0 && self.solver_used();
+                            println!("solver-win: xp {xp}, achievements {ach}, games counted {} -> {}", st.played, if ok { "ok" } else { "FAILED" });
+                            if !ok {
+                                self.exit_code = 1;
+                            }
+                        }
+                        self.quit = true;
+                    }
+                    _ if now > 40.0 => {
+                        self.exit_code = 1;
+                        self.quit = true;
+                    }
+                    _ => {}
+                }
+            }
+            Script::Screenshot { out, frames } => {
+                if frames >= 120 {
+                    save_png(&out);
+                    println!("saved {out}");
+                    self.quit = true;
+                } else {
+                    self.script = Some(Script::Screenshot { out, frames: frames + 1 });
+                }
+            }
+            Script::Check { out, step, t, tries, results } => self.run_check(out, step, t, tries, results),
+        }
+    }
+
+    /// Klondike stock/waste sizes, for the self-test.
+    fn k_piles(&self) -> Option<(usize, usize)> {
+        match &self.play.as_ref()?.game {
+            Game::Klondike(st) => Some((st.stock.len(), st.waste.len())),
+            _ => None,
+        }
+    }
+
+    /// A card a single tap would move (Klondike), with where it sits now.
+    fn tappable_card(&self) -> Option<(u8, Loc)> {
+        let p = self.play.as_ref()?;
+        let Game::Klondike(st) = &p.game else { return None };
+        (0..52u8).find_map(|id| {
+            let loc = layout::locate(&p.game, id)?;
+            let from = layout::k_from(loc)?;
+            let mv = klondike::best_move_for(st, from)?;
+            if matches!(mv, klondike::Move::Draw) {
+                return None;
+            }
+            // the tap has to land on this card on screen
+            let v = self.views[id as usize].cur;
+            let centre = vec2(v.x + self.geo.w * 0.5, v.y + self.geo.h * 0.12);
+            (self.card_at(centre) == Some(id)).then_some((id, loc))
+        })
+    }
+
+    fn run_check(&mut self, out: String, step: u32, t: f64, tries: u32, mut results: Vec<CheckStep>) {
+        let now = self.now;
+        let next = |s: &mut App, step: u32, tries: u32, results: Vec<CheckStep>| s.script = Some(Script::Check { out: out.clone(), step, t: now, tries, results });
+        let ready = self.play.is_some() && self.pending.is_none();
+        match step {
+            // deal Klondike (Easy, Draw 1) the way the New game button does
+            0 => {
+                self.new_game(GameKind::Klondike, Difficulty::Easy, None);
+                next(self, 1, 0, results);
+            }
+            // act: tap the stock, a card must go from stock to waste
+            1 if ready && now - t > 2.5 => {
+                let before = self.k_piles();
+                self.tap_stock();
+                let after = self.k_piles();
+                let passed = matches!((before, after), (Some((s0, w0)), Some((s1, w1))) if s1 + 1 == s0 && w1 == w0 + 1);
+                let detail = format!("tapped the stock: stock/waste {:?} -> {:?}", before, after);
+                results.push(CheckStep { step: "act", passed, detail });
+                next(self, 2, 0, results);
+            }
+            // move: tap a card that can move; it must change pile
+            2 if now - t > 0.6 => match self.tappable_card() {
+                Some((id, loc)) => {
+                    let moves0 = self.play.as_ref().map_or(0, |p| p.game.moves());
+                    self.tap_card(id, loc);
+                    let p = self.play.as_ref().unwrap();
+                    let after = layout::locate(&p.game, id);
+                    let passed = after.is_some_and(|a| a != loc) && p.game.moves() > moves0;
+                    let detail = format!("tapped {} at {:?}: now at {:?}, moves {} -> {}", aurora_core::cards::card_name(id), loc, after, moves0, p.game.moves());
+                    results.push(CheckStep { step: "move", passed, detail });
+                    next(self, 3, tries, results);
+                }
+                None if tries < 30 => {
+                    self.tap_stock();
+                    next(self, 2, tries + 1, results);
+                }
+                None => {
+                    results.push(CheckStep { step: "move", passed: false, detail: "no tappable card after 30 stock draws".into() });
+                    next(self, 3, tries, results);
+                }
+            },
+            // hud: score, time and moves were drawn this frame
+            3 if now - t > 0.6 => {
+                let seen = self.hud_seen.clone();
+                let has = |k: &str| seen.iter().any(|s| s.starts_with(k));
+                let passed = has("SCORE") && has("TIME") && has("MOVES");
+                results.push(CheckStep { step: "hud", passed, detail: format!("drawn: {}", seen.join(", ")) });
+                self.write_check(&out, &results);
+                self.quit = true;
+            }
+            _ if now > 45.0 => {
+                results.push(CheckStep { step: "timeout", passed: false, detail: format!("timed out at step {step}") });
+                self.write_check(&out, &results);
+                self.quit = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn write_check(&mut self, out: &str, results: &[CheckStep]) {
+        let steps: Vec<serde_json::Value> = results.iter().map(|r| serde_json::json!({"step": r.step, "passed": r.passed, "detail": r.detail})).collect();
+        let doc = serde_json::json!({"version": 1, "steps": steps});
+        if let Some(dir) = std::path::Path::new(out).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(out, serde_json::to_string_pretty(&doc).unwrap_or_default());
+        if results.iter().any(|r| !r.passed) {
+            self.exit_code = 1;
+        }
+        println!("self-test written to {out}");
+    }
+}

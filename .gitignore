@@ -1,0 +1,6 @@
+target/
+release/
+shots/
+*.log
+.DS_Store
+target-*/

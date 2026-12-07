@@ -1,0 +1,174 @@
+# T&S Solitaire Trio — mechanics sheet
+
+Every value below comes from the game's own source (copied unchanged from
+`~/opencode/Solitaire/app/native`). Line numbers are in this folder's copy. The core
+scoring, XP, deal and timing numbers were checked against the exact source lines; a few
+line ranges for larger blocks (achievement list, challenge templates) come from read-through notes.
+
+## Code map
+
+| Part | File | What it does |
+|---|---|---|
+| Rules engine (no I/O) | `crates/aurora-core/src/` | `cards.rs` deck + seeded RNG, `klondike.rs` / `pyramid.rs` / `tripeaks.rs` rules + solvers, `progress.rs` stats/daily/achievements, `season.rs` XP, levels, challenges, events, badges, `lib.rs` the `Game`/`Move` wrapper |
+| App | `src/` | `main.rs` window + command-line, `app.rs` game flow (deal, move, undo, hint, finish, XP), `table.rs` frame loop, input, card drawing, scripted runs, `screens.rs` HUD, home and dialogs, `layout.rs` card positions, `art.rs` SVG card art, `sound.rs` synthesized sounds, `ui.rs` widgets, `store.rs` saving |
+| Packaging | `packaging/`, `.github/workflows/release.yml` | deb / rpm / Arch / tar.gz / Windows NSIS installer (paths still assume the old `native/` folder; untested here) |
+
+Deals are deterministic: mulberry32 RNG + Fisher–Yates (`cards.rs:32-69`), the same
+as the earlier browser version. Retry seeds are `base + i × 7919` (`cards.rs:124`).
+
+## Klondike (`klondike.rs`)
+
+| Value | Easy | Medium | Hard | Source |
+|---|---|---|---|---|
+| Cards drawn | option | option | option | Settings → Klondike options (daily challenges and events: always 1) |
+| Deal proven winnable | yes | yes | yes | `klondike.rs` `new_game_with`, solver budget 30,000 nodes, under the player's draw count and Vegas pass limit |
+| Stock passes | unlimited | unlimited | unlimited | `klondike.rs:160-170` |
+
+Scoring (`klondike.rs:165-215`): waste→foundation +10, waste→tableau +5,
+tableau→foundation +10, foundation→tableau −15, turning a tableau card up +5,
+recycling the waste −100 (Draw 1) or −20 (Draw 3). Score never goes below 0.
+Win bonus (`app.rs:955`): `round(70000 / max(seconds, 30)) × 10`.
+Shows "No more moves" when play is dead (see options below). Auto-complete when every card is face up
+(setting, on by default): first step after 0.25 s (`app.rs:801`), then one card every
+0.095 s (0.04 s with reduce motion; `app.rs:859`).
+
+### Klondike options (Settings → Klondike options)
+
+- **Cards per draw:** Draw 1 or Draw 3 (free play; daily challenges and events keep their own rules).
+- **Scoring:** Standard (above); **Las Vegas** — each deal costs $52, each card sent to a foundation
+  pays $5 (−$5 back down), no time bonus, Draw 1 allows 1 pass and Draw 3 allows 3 passes, money can
+  go negative; **Cumulative Vegas** — same, with the money carried in a bank between games
+  (shown in the score, reset from Settings).
+- **Layout style:** Classic, or Compact (tighter columns and fans, bigger cards).
+- **Layout direction:** Left (stock on the left) or Right (stock and waste on the right, foundations on the left).
+- **Solver hints:** On keeps the next move of a solution highlighted (solver on a background thread,
+  60,000 positions; falls back to the best-looking move).
+  Every new deal and Restart switches it back off (`set_game` when `fresh`); resuming a saved game keeps it.
+- **Solver = no rewards:** once the solver is on during a deal (`Play::solver_used`, set in `run_solver`,
+  saved with the game, kept through Restart and Next board), that deal gives no XP, achievements, challenge
+  crowns or event stages, and is left out of Statistics (so later achievement checks can't count it).
+  The Win dialog shows "Solver used · no XP or achievements" in place of the XP line. The Hint button is unaffected.
+- Levels: Easy winnable deals, Medium winnable deals with no Ace face up at the start, Hard winnable deals
+  the solver can't crack within its first 1,500 positions (`HARD_MIN_NODES`).
+- Every hand in every game is proven winnable before it is dealt: seeds are tried (`base + i·7919`, up to
+  1,000; `cards.rs` `MAX_DEAL_TRIES`) until the solver wins one; a free-play deal that still came back
+  unproven is re-dealt with a fresh seed (`app.rs` `deal`). Checked by `tests/every_deal_winnable.rs` and
+  `examples/winnable_bench.rs` (1,260 deals, all proven; slowest 0.44 s, Klondike Hard Draw 1).
+- **No more moves:** after each move a search (3,000 positions) checks whether any sequence of plays,
+  stock passes included, can still turn a card face up or reach a foundation. If not, the
+  "No more moves" box offers Undo, Restart, Home and New game (once per position; Undo re-arms it).
+
+## Pyramid (`pyramid.rs`)
+
+7 rows / 28 cards; 24-card stock lying face up. Below the pyramid: the stock's top card on the
+left, the draw button in the middle (turns that card onto the waste on the right; when the stock is
+empty it turns the waste back over, if passes remain), and the waste. There is no pairs pile: cleared cards fly off the right-hand edge. Both the stock's top card and the
+waste's top card are playable, with pyramid cards or with each other. Pairs that add up to 13
+clear (A=1, J=11, Q=12); a King clears alone. A card is free when both cards below are gone.
+
+| Value | Easy | Medium | Hard | Source |
+|---|---|---|---|---|
+| Passes through the deck | unlimited | 3 | 2 | `pyramid.rs:9-15` |
+| Deal proven winnable | yes | yes | yes | solver budget 25,000, 40 seeds |
+
+Scoring: pyramid card +10, stock or waste card +5, clearing the pyramid +500 (`pyramid.rs`, `take`/`apply`).
+Win bonus (`app.rs:956`): `max(300 − seconds, 0) × 2`.
+Kings never clear by themselves: tapping a free King clears it at once (`table.rs`, `tap_card`).
+"Next board" carries the score into the next deal (`app.rs:469`).
+
+## TriPeaks (`tripeaks.rs`)
+
+28 cards in three peaks (rows of 3/6/9/10), 23-card stock + 1 starting waste card.
+Play an uncovered card one rank above or below the waste card.
+
+| Value | Easy | Medium | Hard | Source |
+|---|---|---|---|---|
+| King↔Ace wrap | yes | no | no | `tripeaks.rs:8-10` |
+| Deal proven winnable | yes | yes | yes | solver budget 40,000; Hard also not solvable within 300 positions |
+
+Scoring (`tripeaks.rs:139-152`): each card +50 × current streak; a peak +500, the third
+peak +1500; win +100 per card left in the stock. Drawing resets the streak.
+Win bonus (`app.rs:957`): `max(180 − seconds, 0) × 5`. "Next board" carries the score.
+
+## Controls (`table.rs:77-106`, `table.rs:190-265`)
+
+Tap/click a card = best move (Klondike foundation first; Pyramid select then pair).
+Drag (starts after 6 px) for Klondike. Click stock or Space/Enter = draw.
+Ctrl/Cmd+Z undo, H hint, N new-game dialog, F11 full screen, Esc close / home.
+Undo: up to 400 steps (`app.rs:705`), restores score too, but marks the game "used undo"
+(breaks No-Undo goals). Hint: Klondike shows the top-ranked candidate move, or the stock (`klondike.rs:342-350`);
+Pyramid and TriPeaks ask the solver (6,000 / 8,000 nodes) and fall back to any legal move.
+The highlight pulses for 1.7 s.
+
+## HUD (`screens.rs:113-250`, `app.rs:18-37`)
+
+Top bar 64 px (56 px under 640 px wide): Back square (to home), XP pill with the game's level ball and
+that game's total XP, "Score: N" on the right. Second line (44 / 34 px): level and rules on the left,
+moves and time on the right. Bottom toolbar 74 px (64 px on phones), up to 720 px wide: New (picks a
+level), Solver (switches Solver hints on/off), Hint, Undo All (restart this deal), Undo, More (menu:
+Home, Daily challenges, Rewards, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
+Pyramid and TriPeaks draw a darker band behind the stock row. Pyramid shows a pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the
+table's top-right corner, shrunk to stay clear of the pyramid; the selected card's row lights up (`table.rs` `pairs_chart`).
+
+## Progress (`season.rs`, `progress.rs`)
+
+- Level XP needed: `min(300 + 150 × (level − 1), 3000)` (`season.rs:20`).
+- Titles: Novice 0-4, Apprentice 5-9, Card Shark 10-19, Expert 20-34, Master 35-49, Grandmaster 50+.
+- Win XP: base 120 (Klondike) / 90 × level multiplier 1.0 / 1.5 / 2.0, + `min(score/50, 150)` (`season.rs:46-57`).
+- Achievement +50 XP; event finished +300 XP; challenge tiers +100/150/250/400/600 XP; event stages +150/250/400 XP.
+- Daily challenges: 3 a day, one per game (Klondike, Pyramid, TriPeaks), each at a tier picked at random from the date (Easy … Expert, never Grandmaster), with at most one Expert a day, and on that day the other two are Easy; otherwise at most two Medium (`DAILY_TIERS`, `MAX_MEDIUM_PER_DAY`, `daily_tiers`); a perfect day is all 3 (`season.rs` `challenges_for`).
+- Per-game levels: every game has its own XP and level (same curve), shown on its home card and in the win box; the player level is still the total.
+- Daily event: 3 stages (Easy/Medium/Hard), 12 event names, trophy on completion.
+- Month badges: Bronze 10, Silver 20, Gold every day of perfect days (5/5 challenges).
+- 42 achievements: 10 per game + 12 daily/global (`progress.rs:291-334`). Thresholds include
+  Klondike under 180 s, 120 moves or fewer, 1,000 points; Pyramid under 120 s, 900 points;
+  TriPeaks streak 10 and 15, 5+ stock cards left, under 90 s, 8,000 points; 7-day daily streak,
+  30 crowns, 10 events, level 10 and 25, 100 wins.
+- Daily deals are meant to be fun: every challenge and event stage deals on Easy rules
+  (`Tier::rules`), and `Game::new_winnable` only accepts a deal a casual player wins by taking the
+  obvious move each turn (`casual_win` in each game; Klondike follows the Hint, Pyramid takes any King
+  or pair, TriPeaks plays any fitting card from the lowest row). Pyramid and TriPeaks deals must also
+  be `relaxed`: at least half of 40 random casual players win (`RELAXED_PLAYERS`, `RELAXED_SHARE`,
+  seeded from the deal) and TriPeaks' casual line reaches a streak of 6 (`RELAXED_STREAK`). The playout is
+  also the proof the deal is winnable, and `Game::solve` falls back to it, so the Solver always has a line. Test:
+  `tests/daily_deals_relaxed.rs` (61 days × 6 deals). The tier changes only the goal and the XP.
+  Goals are gentle: win, a roomy time limit (6–15 min), no Undo, 400+ points, streak 5–6, or 2 peaks
+  (`season.rs` `templates`).
+- Legacy: `progress.rs` still has an older one-per-game daily system (`daily_for`, `goals`);
+  nothing in the app calls it any more. The live system is `season.rs`.
+- Settings defaults (`progress.rs:67-94`): sound on, volume 0.8, back "midnight", felt
+  "emerald", auto-complete on, reduce motion off, every game on Easy.
+
+## Screens
+
+Home: header (Menu, Rewards count, player level ball), then tiles: one per game (original
+illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
+and small tiles for Daily challenges, Today's event and Rewards. 3 columns at 720 px and wider, else 2.
+Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
+
+## Feel (`app.rs`, `table.rs`)
+
+Card move 0.27 s (0.12 s with reduce motion), deal adds 0.08 s, cards 1.4× as tall as wide,
+invalid move shakes 0.4 s, toasts 2.0 / 3.4 s,
+confetti gravity 260 px/s². Sounds are synthesized at start-up (18 effects, `sound.rs:10-29`).
+Win celebration (`celebrate.rs`, `app.rs` `celebrate`/`celebrate_exit`): the 52 cards fly into one of 8 patterns
+(Ring, Spiral, Heart, Star, Suit rows, Fan, Flower, Waterfall), picked at random and never the same twice
+in a row; 0.018 s between cards, 0.9 s each; the pattern holds 0.6 s, then every card flies outwards off
+the screen, sweeping round from the top over 0.55 s (0.75 s each). The results open as the last cards
+leave (about 3.5 s; 0.4 s with reduce motion, which skips the cards). The table stays empty until the next deal.
+Rising tone: each Pyramid pair (not a King, which always plays the lowest note and leaves the run alone) and each Klondike card sent to a foundation plays one note higher;
+it drops back to the lowest note whenever a card is drawn from the deck (Undo steps it back one note).
+TriPeaks' streak tone already restarts on every draw (`app.rs` `do_move`, `Play::sound_run`).
+
+## Checks added in this workspace
+
+- `--screenshot <png>`: opens normally, draws 120 frames, saves the window, exits.
+- `--self-test <json>`: deals Klondike Easy, taps the stock (act), taps a movable card (move),
+  reads the HUD values drawn that frame (hud).
+- Both (and the old `--selftest` / `--shot`) start with empty progress and never save,
+  so your real progress file is never touched.
+- A normal start uses the same progress file as the installed game
+  (`~/.local/share/aurora-solitaire/progress.json`). If it can't be read, the game starts with
+  empty progress and saves that over it, so keep `Progress` changes backward compatible
+  (`#[serde(default)]`) or set `AURORA_DATA_DIR` while developing.
+- macroquad has no "open without focus" option, so the `--screenshot` window takes focus briefly.

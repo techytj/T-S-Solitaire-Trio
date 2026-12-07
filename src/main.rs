@@ -1,0 +1,152 @@
+// No console window on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! T&S Solitaire Trio: Klondike, Pyramid and TriPeaks with daily challenges
+//! and achievements. Native desktop app written in Rust.
+
+mod app;
+mod art;
+mod celebrate;
+mod layout;
+mod screens;
+mod sound;
+mod store;
+mod table;
+mod ui;
+
+use app::{App, Script};
+use macroquad::miniquad::conf::{Icon, LinuxBackend, Platform};
+use macroquad::prelude::*;
+
+fn arg_value(name: &str) -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+fn has_arg(name: &str) -> bool {
+    std::env::args().any(|a| a == name)
+}
+
+fn icon() -> Icon {
+    let px = |n: u32| art::rasterize(&art::logo_svg(), n, n);
+    Icon {
+        small: px(16).try_into().unwrap_or([0; 1024]),
+        medium: px(32).try_into().unwrap_or([0; 4096]),
+        big: px(64).try_into().unwrap_or([0; 16384]),
+    }
+}
+
+fn window_conf() -> Conf {
+    let (mut w, mut h) = (1280, 820);
+    if let Some(s) = arg_value("--size") {
+        if let Some((a, b)) = s.split_once('x') {
+            w = a.parse().unwrap_or(w);
+            h = b.parse().unwrap_or(h);
+        }
+    }
+    Conf {
+        window_title: "T&S Solitaire Trio".to_string(),
+        window_width: w,
+        window_height: h,
+        high_dpi: true,
+        sample_count: 4,
+        window_resizable: true,
+        icon: Some(icon()),
+        platform: Platform {
+            linux_wm_class: "aurora-solitaire",
+            linux_backend: LinuxBackend::X11WithWaylandFallback,
+            swap_interval: Some(1),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn print_help() {
+    println!(
+        "T&S Solitaire Trio {}\n\nUsage: aurora-solitaire [options]\n\n  --selftest [file.png]   deal a game, play a move, optionally save a screenshot, then exit\n  --shot <scene> <file>   save a screenshot of a scene (home, klondike, pyramid, tripeaks,\n                          win, settings, stats, achievements, calendar, newgame, stuck)\n  --screenshot <file.png> start normally, draw 120 frames, save a picture, exit
+  --self-test <file.json> play a Klondike deal by script and save move/act/hud results
+  --size <W>x<H>          start with this window size\n  --version               print the version\n\nProgress is saved in {}",
+        env!("CARGO_PKG_VERSION"),
+        store::data_dir().display()
+    );
+}
+
+/// Set once the game loop is running (the OpenGL window was created).
+static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn main() {
+    if has_arg("--version") {
+        println!("aurora-solitaire {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    let result = std::panic::catch_unwind(|| macroquad::Window::from_config(window_conf(), run()));
+    if result.is_err() {
+        if !STARTED.load(std::sync::atomic::Ordering::SeqCst) {
+            // the window could not be opened: usually no OpenGL driver
+            #[cfg(windows)]
+            software_gl_fallback();
+            eprintln!("Could not open the game window. Please update your graphics driver.");
+        }
+        std::process::exit(1);
+    }
+}
+
+/// Windows PCs without a 3D graphics driver (virtual machines, remote desktop,
+/// basic display adapters) have no modern OpenGL. The installer ships a copy of
+/// the game next to Mesa's software OpenGL in "softgl"; run that instead.
+#[cfg(windows)]
+fn software_gl_fallback() {
+    let Ok(me) = std::env::current_exe() else { return };
+    let Some(dir) = me.parent() else { return };
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("softgl")) {
+        return; // already the software copy
+    }
+    let soft = dir.join("softgl").join("aurora-solitaire.exe");
+    if !soft.exists() {
+        return;
+    }
+    let status = std::process::Command::new(soft)
+        .args(std::env::args_os().skip(1))
+        .env("GALLIUM_DRIVER", "llvmpipe")
+        .status();
+    std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
+}
+
+async fn run() {
+    STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
+    if has_arg("--version") {
+        println!("aurora-solitaire {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if has_arg("--help") || has_arg("-h") {
+        print_help();
+        return;
+    }
+    let script = if let Some(out) = arg_value("--screenshot") {
+        Some(Script::Screenshot { out, frames: 0 })
+    } else if let Some(out) = arg_value("--self-test") {
+        Some(Script::Check { out, step: 0, t: 0.0, tries: 0, results: vec![] })
+    } else if has_arg("--selftest") {
+        let out = arg_value("--selftest").filter(|s| !s.starts_with("--"));
+        Some(Script::SelfTest { out, step: 0, t: 0.0 })
+    } else if let Some(scene) = arg_value("--shot") {
+        let args: Vec<String> = std::env::args().collect();
+        let i = args.iter().position(|a| a == "--shot").unwrap();
+        let out = args.get(i + 2).cloned().unwrap_or_else(|| format!("{scene}.png"));
+        Some(Script::Shot { scene, out, step: 0, t: 0.0 })
+    } else {
+        None
+    };
+    let mut app = App::new(script);
+    // save the game in progress before the window closes
+    prevent_quit();
+    loop {
+        app.frame().await;
+        if app.quit || is_quit_requested() {
+            break;
+        }
+        next_frame().await;
+    }
+    app.persist();
+    std::process::exit(app.exit_code);
+}

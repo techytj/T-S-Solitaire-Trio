@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=T&S Solitaire Trio
+GenericName=Solitaire
+Comment=Klondike, Pyramid and TriPeaks with daily events, challenges, levels and achievements
+Exec=aurora-solitaire
+Icon=aurora-solitaire
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;klondike;pyramid;tripeaks;patience;cards;
+StartupWMClass=aurora-solitaire

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.techytj.AuroraSolitaire</id>
+  <name>T&amp;S Solitaire Trio</name>
+  <summary>Klondike, Pyramid and TriPeaks solitaire</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <launchable type="desktop-id">aurora-solitaire.desktop</launchable>
+  <description>
+    <p>Three classic solitaire games with smooth animations, original card art and synthesised sound.</p>
+    <ul>
+      <li>Easy, Medium and Hard levels; Easy and Medium deals are always winnable</li>
+      <li>A daily event and five daily challenges from Easy to Grandmaster, with monthly badges</li>
+      <li>Player levels and XP earned from every win</li>
+      <li>42 achievements, statistics, undo, hints, restart and auto-finish</li>
+    </ul>
+  </description>
+  <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2.0.0" date="2026-12-06">
+      <description><p>Renamed to T&amp;S Solitaire Trio. Native Rust app with player levels, daily events, five-tier daily challenges, Restart, and Pyramid Kings that clear themselves.</p></description>
+    </release>
+  </releases>
+</component>

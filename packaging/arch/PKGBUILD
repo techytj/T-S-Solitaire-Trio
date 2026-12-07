@@ -1,0 +1,18 @@
+# Packs the prebuilt release (the linux tarball from build-linux.sh) for Arch Linux.
+pkgname=aurora-solitaire
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Klondike, Pyramid and TriPeaks solitaire with daily challenges and achievements"
+arch=('x86_64')
+url="https://github.com/techytj/T-S-Solitaire-Trio"
+license=('MIT')
+depends=('glibc' 'gcc-libs' 'alsa-lib' 'libglvnd' 'libx11' 'libxi' 'libxkbcommon')
+optdepends=('wayland: run natively on Wayland')
+options=('!strip' '!debug')
+source=("aurora-solitaire-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cp -a "$srcdir/usr" "$pkgdir/"
+  install -Dm644 "$pkgdir/usr/share/doc/aurora-solitaire/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
