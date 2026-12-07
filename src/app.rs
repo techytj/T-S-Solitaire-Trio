@@ -18,6 +18,8 @@ use std::sync::mpsc::{channel, Receiver};
 
 /// Win celebration timing (seconds): cards fly into the pattern one after another,
 /// hold it, then sweep off the screen.
+/// Games of each kind, at the start, dealt as relaxed (casual-player) deals.
+pub const SUPER_EASY_GAMES: u32 = 5;
 pub const CELEBRATE_FORM: f64 = 52.0 * 0.018 + 0.9;
 pub const CELEBRATE_HOLD: f64 = 0.6;
 pub const CELEBRATE_EXIT_SPREAD: f64 = 0.55;
@@ -513,12 +515,21 @@ impl App {
             self.selected_level.insert(kind, difficulty);
         }
         let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed);
+        // a player's first few games of each kind get a relaxed deal, so
+        // newcomers start with wins (daily deals are always relaxed)
         let winnable = obj.is_some();
+        let starter = !winnable && self.prog.stats(kind).played < SUPER_EASY_GAMES;
         let kopts = self.k_options();
         let (tx, rx) = channel();
         // the solvers recurse deeply, so deal on a thread with a roomy stack
         let spawned = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
-            let mut g = if winnable { Game::new_winnable(kind, seed, difficulty) } else { Game::new_with(kind, seed, difficulty, kopts) };
+            let mut g = if winnable {
+                Game::new_winnable(kind, seed, difficulty)
+            } else if starter {
+                Game::new_starter(kind, seed, kopts)
+            } else {
+                Game::new_with(kind, seed, difficulty, kopts)
+            };
             // every hand must be solvable: if no proven deal turned up, try fresh seeds
             // (challenge seeds are fixed, so those keep their deal)
             let mut tries = 0;

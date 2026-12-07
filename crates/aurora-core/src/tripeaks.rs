@@ -104,13 +104,22 @@ pub fn deal(seed: u32, difficulty: Difficulty) -> State {
     }
 }
 
+/// Difficulty by solution length (see `klondike::move_band`), per level's rules.
+pub fn move_band(difficulty: Difficulty) -> std::ops::RangeInclusive<usize> {
+    match difficulty {
+        Difficulty::Easy => 0..=48,
+        Difficulty::Medium => 47..=50,
+        Difficulty::Hard => 50..=usize::MAX,
+    }
+}
+
 pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
     // every level is proven winnable; Hard also skips deals the solver cracks at once
     let check = |st: &State| {
         if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
             return false;
         }
-        solve(st, 40_000).is_some()
+        solve(st, 40_000).is_some_and(|line| move_band(difficulty).contains(&line.len()))
     };
     let (st, _, ok) = find_deal(seed, 40, |s| deal(s, difficulty), Some(&check));
     (st, ok)

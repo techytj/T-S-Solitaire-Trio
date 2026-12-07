@@ -482,6 +482,18 @@
    "group": "progress",
    "value": "100,150,250,400,600",
    "source": "crates/aurora-core/src/season.rs:90-92"
+  },
+  {
+   "name": "difficulty move bands",
+   "group": "deals",
+   "value": "Klondike D1 Easy<=124, Med 120-133, Hard>=128; D3 <=112, 108-122, >=117; Pyramid <=48, 46-54, >=44; TriPeaks <=48, 47-50, >=50 solution moves",
+   "source": "crates/aurora-core/src/*.rs move_band()"
+  },
+  {
+   "name": "starter deals",
+   "group": "deals",
+   "value": "first 5 games of each kind are relaxed casual-winnable deals",
+   "source": "src/app.rs SUPER_EASY_GAMES, lib.rs Game::new_starter"
   }
  ]
 }

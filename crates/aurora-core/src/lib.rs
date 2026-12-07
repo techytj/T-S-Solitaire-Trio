@@ -71,6 +71,22 @@ impl Game {
     /// obvious move each turn, has to win them (`casual_win`, which also proves
     /// them winnable), and in Pyramid and TriPeaks most random casual players
     /// must win too (`relaxed`). Only if none turns up does it settle for a solver-proven deal.
+    /// A player's first games of each kind: a relaxed deal on Easy rules (as
+    /// for daily play), keeping the player's Klondike draw count and scoring.
+    pub fn new_starter(kind: GameKind, seed: u32, k: klondike::Options) -> (Game, bool) {
+        match kind {
+            GameKind::Klondike => {
+                let (s, _, ok) = cards::find_deal(seed, 40, |x| klondike::deal_with(x, Difficulty::Easy, k), Some(&klondike::casual_win));
+                if ok {
+                    (Game::Klondike(s), true)
+                } else {
+                    Game::new_with(kind, seed, Difficulty::Easy, k)
+                }
+            }
+            _ => Game::new_winnable(kind, seed, Difficulty::Easy),
+        }
+    }
+
     pub fn new_winnable(kind: GameKind, seed: u32, difficulty: Difficulty) -> (Game, bool) {
         fn pick<S>(seed: u32, make: impl Fn(u32) -> S, casual: impl Fn(&S) -> bool, solved: impl Fn(&S) -> bool) -> (S, bool) {
             let (s, _, ok) = cards::find_deal(seed, 40, &make, Some(&casual));

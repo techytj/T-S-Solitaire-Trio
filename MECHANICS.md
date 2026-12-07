@@ -172,3 +172,20 @@ TriPeaks' streak tone already restarts on every draw (`app.rs` `do_move`, `Play:
   empty progress and saves that over it, so keep `Progress` changes backward compatible
   (`#[serde(default)]`) or set `AURORA_DATA_DIR` while developing.
 - macroquad has no "open without focus" option, so the `--screenshot` window takes focus briefly.
+
+## Difficulty by solution length, and starter deals
+
+Modelled on how a commercial solitaire app (studied from its Android package, no code or data copied)
+grades its "solvable" deals: every deal there is pre-solved, stored with its winning line, and filed
+under a level by how many moves that line takes (longer = harder), plus a few "super easy" deals for each
+player's first 5 games of a kind. Here the same ideas run live:
+
+- **Move bands:** a free-play deal is accepted only if the solver's winning line length falls in the
+  level's band (`klondike::move_band(level, draw)`, `pyramid::move_band`, `tripeaks::move_band`).
+  Klondike Draw 1: Easy ≤124, Medium 120–133, Hard ≥128; Draw 3: ≤112, 108–122, ≥117. Pyramid: ≤48,
+  46–54, ≥44. TriPeaks: ≤48, 47–50, ≥50. Bands are roughly the shortest / middle / longest thirds measured
+  on this solver (`examples/solution_lengths.rs`); they sit on top of the existing level rules and checks.
+- **Starter deals:** a player's first `SUPER_EASY_GAMES` (5) games of each kind get a relaxed deal
+  (`Game::new_starter`: Easy rules, the casual-player check from daily play, Klondike keeps the player's
+  draw count and scoring).
+- Still every deal proven winnable (`examples/winnable_bench.rs`: 1260/1260, worst ≈0.34 s).

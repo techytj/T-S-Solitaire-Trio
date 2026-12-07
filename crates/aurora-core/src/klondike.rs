@@ -150,6 +150,21 @@ pub const HARD_MIN_NODES: u32 = 1_500;
 /// A free-play deal with the player's options. Every level is proven winnable
 /// first, under the player's own rules (cards per draw, and the Vegas pass limit).
 /// Medium also has no Ace showing; Hard is a deal the solver can't crack quickly.
+/// Difficulty by solution length: a level's deals must be won in a number of
+/// moves inside its band (longer winning lines are harder to find). Bands
+/// were measured on this solver: about the shortest, middle and longest
+/// thirds of winnable deals, per cards-per-draw.
+pub fn move_band(difficulty: Difficulty, draw: u8) -> std::ops::RangeInclusive<usize> {
+    match (draw, difficulty) {
+        (1, Difficulty::Easy) => 0..=124,
+        (1, Difficulty::Medium) => 120..=133,
+        (1, Difficulty::Hard) => 128..=usize::MAX,
+        (_, Difficulty::Easy) => 0..=112,
+        (_, Difficulty::Medium) => 108..=122,
+        (_, Difficulty::Hard) => 117..=usize::MAX,
+    }
+}
+
 pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, bool) {
     let check = |st: &State| {
         // Medium: no Ace is face up on the opening tableau
@@ -159,7 +174,7 @@ pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, b
         if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
             return false;
         }
-        solve(st, 30_000).is_some()
+        solve(st, 30_000).is_some_and(|line| move_band(difficulty, o.draw).contains(&line.len()))
     };
     let (st, _, ok) = find_deal(seed, 30, |s| deal_with(s, difficulty, o), Some(&check));
     (st, ok)
