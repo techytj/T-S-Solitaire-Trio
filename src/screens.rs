@@ -83,6 +83,7 @@ impl App {
                 self.prog.settings.k_solver = on;
                 self.persist();
                 self.solver_gen += 1;
+                self.solver_line.clear();
                 if !on {
                     if let Some(p) = self.play.as_mut() {
                         p.hint_hold = false;
@@ -734,11 +735,20 @@ impl App {
                 self.win_body(r, info, &mut act);
             }
             Modal::Stuck => {
-                let (r, close) = self.dialog("No more moves", 460.0, 320.0, true);
+                let (r, close) = self.dialog("No more moves", 460.0, 376.0, true);
                 keep &= !close;
-                self.ui.text_wrap("There are no plays left on this deal. Undo a few moves, restart this same deal from the beginning, or deal a fresh game.", r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+                self.ui.text_wrap("There are no plays left on this deal. Let the Solver take you back to where it can still be won, undo a few moves, restart, or deal a fresh game.", r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
                 let bw = (r.w - 10.0) / 2.0;
-                let by = r.y + r.h - 46.0 * 2.0 - 10.0;
+                let by = r.y + r.h - 46.0 * 3.0 - 20.0;
+                // like "Use Solver" when stuck: rewinds to a winnable spot, then shows the golden path
+                if self.ui.button(Rect::new(r.x, by, r.w, 46.0), "Use Solver", Some(Icon::Key), Style::Gold) {
+                    if !self.prog.settings.k_solver {
+                        act = Some(Act::ToggleSolver);
+                    }
+                    self.solver_gen += 1;
+                    keep = false;
+                }
+                let by = by + 56.0;
                 let can_undo = self.play.as_ref().is_some_and(|p| !p.history.is_empty());
                 if can_undo && self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Glass) {
                     act = Some(Act::Undo);
@@ -751,7 +761,7 @@ impl App {
                 if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
                     act = Some(Act::Home);
                 }
-                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Gold) {
+                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Glass) {
                     let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
                     let d = self.prog.difficulty(k);
                     act = Some(Act::Play(k, d));

@@ -426,7 +426,7 @@
   {
    "name": "klondike solver hints",
    "group": "klondike",
-   "value": "Off/On: keeps the solver's next move highlighted (solver 60,000 nodes, else best move); off again at every new deal",
+   "value": "Off/On: plans a full winning line (60,000 nodes) and highlights each next golden card; leaving the line re-plans with an alert; a dead end rewinds to the newest winnable position (last 80 moves at 15,000 nodes, else the deal start); Use Solver button in the No moves dialog; off again at every new deal",
    "source": "src/app.rs run_solver()"
   },
   {

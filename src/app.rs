@@ -187,6 +187,20 @@ pub enum Event {
     CelebrateExit,
 }
 
+/// What the Solver's background search found.
+pub struct SolverAnswer {
+    /// a winning line (or one best-looking move when none was found)
+    pub line: Vec<Move>,
+    /// moves to take back first: the current position can no longer be won,
+    /// so the Solver rewinds to the latest one that can
+    pub rewind: usize,
+}
+
+/// Furthest back the Solver looks for a winnable position, and its search
+/// budget per position while doing so.
+const SOLVER_REWIND_LIMIT: usize = 80;
+const SOLVER_REWIND_BUDGET: u32 = 15_000;
+
 pub struct Pending {
     pub rx: Receiver<(Game, bool)>,
     pub obj: Option<Objective>,
@@ -283,7 +297,10 @@ pub struct App {
     /// the position the solver last answered for
     pub solver_done: u64,
     /// a solver run in flight: (position, answer)
-    pub solver_req: Option<(u64, Receiver<Option<Move>>)>,
+    pub solver_req: Option<(u64, Receiver<SolverAnswer>)>,
+    /// the Solver's planned winning line from the current position (the
+    /// "golden" path: its first move is the one highlighted)
+    pub solver_line: Vec<Move>,
     pub fullscreen: bool,
     pub selected_level: HashMap<GameKind, Difficulty>,
 }
@@ -366,6 +383,7 @@ impl App {
             solver_gen: 1,
             solver_done: 0,
             solver_req: None,
+            solver_line: vec![],
             fullscreen: false,
             selected_level,
         }
@@ -623,6 +641,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn set_game(&mut self, game: Game, obj: Option<Objective>, elapsed: f64, started: bool, fresh: bool, history: Vec<Game>, initial: Option<Game>, round: u32, carry: i32) {
         self.solver_gen += 1;
+        self.solver_line.clear();
         let now = self.now;
         let initial = initial.unwrap_or_else(|| game.clone());
         let mut p = Play {
@@ -819,6 +838,16 @@ impl App {
             p.history.remove(0);
         }
         let res = p.game.apply(&mv);
+        // the Solver's golden path: following it keeps the plan, leaving it
+        // means a new plan (and a tip, as the player strayed)
+        let on_path = self.solver_line.first().is_some_and(|&m| same_move(m, mv));
+        let strayed = !on_path && !from_auto && self.prog.settings.k_solver && !self.solver_line.is_empty();
+        if on_path {
+            self.solver_line.remove(0);
+        } else {
+            self.solver_line.clear();
+        }
+        let Some(p) = self.play.as_mut() else { return false };
         let first = !p.started;
         p.started = true;
         p.start_timer(now);
@@ -830,6 +859,15 @@ impl App {
         let kind = p.kind();
         if first {
             self.prog.record_start(kind);
+        }
+        if on_path && self.prog.settings.k_solver {
+            // no new search needed: highlight the next golden move straight away
+            self.solver_done = self.solver_gen;
+            if let Some(&next) = self.solver_line.first() {
+                self.show_move(next, true);
+            }
+        } else if strayed {
+            self.toast(Icon::Key, "Off the Solver's path", "Follow the golden cards. The Solver is working out a new plan.", false, true);
         }
         let is_draw = matches!(mv, Move::K(klondike::Move::Draw) | Move::P(pyramid::Move::Draw) | Move::T(tripeaks::Move::Draw));
         // the rising tone starts again from the bottom each time a card comes from the deck
@@ -1240,6 +1278,8 @@ impl App {
         }
         p.game = p.history.pop().unwrap();
         p.game.set_used_undo();
+        self.solver_line.clear();
+        let Some(p) = self.play.as_mut() else { return };
         p.stuck_told = false;
         // step the rising tone back with the move
         p.sound_run = p.sound_run.saturating_sub(1);
@@ -1289,8 +1329,12 @@ impl App {
                     let gen = *gen;
                     self.solver_req = None;
                     if gen == self.solver_gen {
-                        self.solver_done = gen;
-                        if let Some(m) = ans {
+                        if ans.rewind > 0 {
+                            self.solver_rewind(ans.rewind);
+                        }
+                        self.solver_done = self.solver_gen;
+                        self.solver_line = ans.line;
+                        if let Some(&m) = self.solver_line.first() {
                             self.show_move(m, true);
                         }
                     }
@@ -1304,15 +1348,35 @@ impl App {
             return;
         }
         let g = p.game.clone();
+        let back: Vec<Game> = p.history.iter().rev().cloned().collect();
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
-            // a winning line if the solver finds one, else the best-looking move
-            let m = g.solve(60_000).and_then(|v| v.first().copied()).or_else(|| g.hint());
-            let _ = tx.send(m);
+            let _ = tx.send(solver_search(&g, &back));
         });
         if spawned.is_ok() {
             self.solver_req = Some((self.solver_gen, rx));
         }
+    }
+
+    /// Takes back `n` moves at once, to where the Solver can still win.
+    fn solver_rewind(&mut self, n: usize) {
+        let Some(p) = self.play.as_mut() else { return };
+        let n = n.min(p.history.len());
+        if n == 0 {
+            return;
+        }
+        let at = p.history.len() - n;
+        p.game = p.history[at].clone();
+        p.history.truncate(at);
+        p.game.set_used_undo();
+        p.stuck_told = false;
+        p.sel = None;
+        self.solver_gen += 1;
+        self.sfx(Sfx::Undo);
+        self.dirty = true;
+        let s = if n == 1 { "" } else { "s" };
+        self.toast(Icon::Undo, "Solver rewound", &format!("Took back {n} move{s} to where this deal can still be won."), false, true);
+        self.persist();
     }
 
     /// Highlights the cards (or the stock) a move uses.
@@ -1401,4 +1465,80 @@ impl App {
     }
 
 
+}
+
+/// The Solver's search. A winning line from the position if there is one;
+/// otherwise the latest earlier position (newest first in `back`) that can
+/// still be won, with how many moves to take back; failing both, the
+/// best-looking single move.
+fn solver_search(g: &Game, back: &[Game]) -> SolverAnswer {
+    if let Some(line) = g.solve(60_000).filter(|l| !l.is_empty()) {
+        return SolverAnswer { line, rewind: 0 };
+    }
+    for (i, earlier) in back.iter().enumerate().take(SOLVER_REWIND_LIMIT) {
+        if let Some(line) = earlier.solve(SOLVER_REWIND_BUDGET).filter(|l| !l.is_empty()) {
+            return SolverAnswer { line, rewind: i + 1 };
+        }
+    }
+    // the oldest kept position (the deal's start, which was proven winnable)
+    if let Some(first) = back.last() {
+        if let Some(line) = first.solve(200_000).filter(|l| !l.is_empty()) {
+            return SolverAnswer { line, rewind: back.len() };
+        }
+    }
+    SolverAnswer { line: g.hint().into_iter().collect(), rewind: 0 }
+}
+
+/// The same play, whichever order a Pyramid pair's two cards were picked in.
+fn same_move(a: Move, b: Move) -> bool {
+    match (a, b) {
+        (Move::P(pyramid::Move::Pair(x, y)), Move::P(pyramid::Move::Pair(u, v))) => (x, y) == (u, v) || (x, y) == (v, u),
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod solver_tests {
+    use super::*;
+    use aurora_core::{Difficulty, GameKind};
+
+    /// Play a deal into a dead end, then check the Solver rewinds to a position
+    /// it can still win from, and that its golden line really wins from there.
+    #[test]
+    fn solver_rewinds_to_a_winnable_position() {
+        let mut checked = 0;
+        for seed in 1..400u32 {
+            let (start, _) = Game::new(GameKind::Pyramid, seed, Difficulty::Hard);
+            // a careless player: always the first legal pair, else draw
+            let mut g = start.clone();
+            let mut history = vec![];
+            while !g.is_won() && !g.is_stuck() && history.len() < 300 {
+                let Game::Pyramid(st) = &g else { break };
+                let m = match pyramid::legal_moves(st).first() {
+                    Some(&m) => Move::P(m),
+                    None if pyramid::can_draw(st) => Move::P(pyramid::Move::Draw),
+                    None => break,
+                };
+                history.push(g.clone());
+                g.apply(&m);
+            }
+            if !g.is_stuck() || g.solve(60_000).is_some() {
+                continue;
+            }
+            let back: Vec<Game> = history.iter().rev().cloned().collect();
+            let ans = solver_search(&g, &back);
+            assert!(ans.rewind > 0, "seed {seed}: a dead end must rewind");
+            let mut r = history[history.len() - ans.rewind].clone();
+            for m in &ans.line {
+                assert!(r.is_legal(m), "seed {seed}: golden move not legal");
+                r.apply(m);
+            }
+            assert!(r.is_won(), "seed {seed}: golden line does not win");
+            checked += 1;
+            if checked >= 5 {
+                break;
+            }
+        }
+        assert!(checked >= 3, "only {checked} dead ends found");
+    }
 }

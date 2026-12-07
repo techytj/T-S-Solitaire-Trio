@@ -42,7 +42,13 @@ Shows "No more moves" when play is dead (see options below). Auto-complete when 
 - **Layout style:** Classic, or Compact (tighter columns and fans, bigger cards).
 - **Layout direction:** Left (stock on the left) or Right (stock and waste on the right, foundations on the left).
 - **Solver hints:** On keeps the next move of a solution highlighted (solver on a background thread,
-  60,000 positions; falls back to the best-looking move).
+  60,000 positions; falls back to the best-looking move). Modelled on the APK's Solver: it plans the whole
+  winning line once and the player follows the golden card move by move (`App::solver_line`); a move that
+  leaves the line shows "Off the Solver's path" and it plans again. If the position is a dead end it rewinds
+  (like the APK's `play_solver_rewind`): it tries the last 80 positions newest first (15,000 nodes each),
+  then the deal's start (200,000), takes back that many moves (counts as Undo) and shows the line from there
+  (`solver_search`, test `solver_rewinds_to_a_winnable_position`). The "No moves" dialog offers a gold
+  "Use Solver" button, as the APK's "No Moves Remaining" popup does.
   Every new deal and Restart switches it back off (`set_game` when `fresh`); resuming a saved game keeps it.
 - **Solver = no rewards:** once the solver is on during a deal (`Play::solver_used`, set in `run_solver`,
   saved with the game, kept through Restart and Next board), that deal gives no XP, achievements, challenge
