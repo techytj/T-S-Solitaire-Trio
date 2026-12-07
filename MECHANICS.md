@@ -46,8 +46,10 @@ Shows "No more moves" when play is dead (see options below). Auto-complete when 
   winning line once and the player follows the golden card move by move (`App::solver_line`); a move that
   leaves the line shows "Off the Solver's path" and it plans again. If the position is a dead end it rewinds
   (like the APK's `play_solver_rewind`): it tries the last 80 positions newest first (15,000 nodes each),
-  then the deal's start (200,000), takes back that many moves (counts as Undo) and shows the line from there
-  (`solver_search`, test `solver_rewinds_to_a_winnable_position`). The "No moves" dialog offers a gold
+  then the oldest kept position (200,000), takes back that many moves (counts as Undo) and shows the line from
+  there (`solver_search`, test `solver_rewinds_to_a_winnable_position`). Undo history is not saved when the app
+  closes, so a resumed dead end restarts the deal (`Play::initial`, 400,000 nodes) and shows the line from the
+  start (`solver_restart`, test `solver_recovers_a_resumed_dead_end`, from a real stuck Easy TriPeaks daily). The "No moves" dialog offers a gold
   "Use Solver" button, as the APK's "No Moves Remaining" popup does.
   Every new deal and Restart switches it back off (`set_game` when `fresh`); resuming a saved game keeps it.
 - **Solver = no rewards:** once the solver is on during a deal (`Play::solver_used`, set in `run_solver`,

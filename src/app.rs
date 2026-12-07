@@ -194,6 +194,9 @@ pub struct SolverAnswer {
     /// moves to take back first: the current position can no longer be won,
     /// so the Solver rewinds to the latest one that can
     pub rewind: usize,
+    /// no kept position can be won (e.g. the game was resumed after closing the
+    /// app, which drops the undo history): restart the deal and win from there
+    pub from_start: bool,
 }
 
 /// Furthest back the Solver looks for a winnable position, and its search
@@ -1329,7 +1332,9 @@ impl App {
                     let gen = *gen;
                     self.solver_req = None;
                     if gen == self.solver_gen {
-                        if ans.rewind > 0 {
+                        if ans.from_start {
+                            self.solver_restart();
+                        } else if ans.rewind > 0 {
                             self.solver_rewind(ans.rewind);
                         }
                         self.solver_done = self.solver_gen;
@@ -1349,9 +1354,10 @@ impl App {
         }
         let g = p.game.clone();
         let back: Vec<Game> = p.history.iter().rev().cloned().collect();
+        let start = p.initial.clone();
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
-            let _ = tx.send(solver_search(&g, &back));
+            let _ = tx.send(solver_search(&g, &back, Some(&start)));
         });
         if spawned.is_ok() {
             self.solver_req = Some((self.solver_gen, rx));
@@ -1376,6 +1382,21 @@ impl App {
         self.dirty = true;
         let s = if n == 1 { "" } else { "s" };
         self.toast(Icon::Undo, "Solver rewound", &format!("Took back {n} move{s} to where this deal can still be won."), false, true);
+        self.persist();
+    }
+
+    /// Back to the deal's first position (when the undo history can't reach a winnable spot).
+    fn solver_restart(&mut self) {
+        let Some(p) = self.play.as_mut() else { return };
+        p.game = p.initial.clone();
+        p.history.clear();
+        p.game.set_used_undo();
+        p.stuck_told = false;
+        p.sel = None;
+        self.solver_gen += 1;
+        self.sfx(Sfx::Undo);
+        self.dirty = true;
+        self.toast(Icon::Undo, "Solver rewound", "Back to the start of this deal. Follow the golden cards to win.", false, true);
         self.persist();
     }
 
@@ -1471,22 +1492,27 @@ impl App {
 /// otherwise the latest earlier position (newest first in `back`) that can
 /// still be won, with how many moves to take back; failing both, the
 /// best-looking single move.
-fn solver_search(g: &Game, back: &[Game]) -> SolverAnswer {
+fn solver_search(g: &Game, back: &[Game], start: Option<&Game>) -> SolverAnswer {
     if let Some(line) = g.solve(60_000).filter(|l| !l.is_empty()) {
-        return SolverAnswer { line, rewind: 0 };
+        return SolverAnswer { line, rewind: 0, from_start: false };
     }
     for (i, earlier) in back.iter().enumerate().take(SOLVER_REWIND_LIMIT) {
         if let Some(line) = earlier.solve(SOLVER_REWIND_BUDGET).filter(|l| !l.is_empty()) {
-            return SolverAnswer { line, rewind: i + 1 };
+            return SolverAnswer { line, rewind: i + 1, from_start: false };
         }
     }
     // the oldest kept position (the deal's start, which was proven winnable)
     if let Some(first) = back.last() {
         if let Some(line) = first.solve(200_000).filter(|l| !l.is_empty()) {
-            return SolverAnswer { line, rewind: back.len() };
+            return SolverAnswer { line, rewind: back.len(), from_start: false };
         }
     }
-    SolverAnswer { line: g.hint().into_iter().collect(), rewind: 0 }
+    // undo history is not kept when the app closes: go back to the deal's start,
+    // which every deal is proven winnable from
+    if let Some(line) = start.and_then(|s| s.solve(400_000)).filter(|l| !l.is_empty()) {
+        return SolverAnswer { line, rewind: back.len().max(1), from_start: true };
+    }
+    SolverAnswer { line: g.hint().into_iter().collect(), rewind: 0, from_start: false }
 }
 
 /// The same play, whichever order a Pyramid pair's two cards were picked in.
@@ -1526,7 +1552,7 @@ mod solver_tests {
                 continue;
             }
             let back: Vec<Game> = history.iter().rev().cloned().collect();
-            let ans = solver_search(&g, &back);
+            let ans = solver_search(&g, &back, Some(&start));
             assert!(ans.rewind > 0, "seed {seed}: a dead end must rewind");
             let mut r = history[history.len() - ans.rewind].clone();
             for m in &ans.line {
@@ -1540,5 +1566,22 @@ mod solver_tests {
             }
         }
         assert!(checked >= 3, "only {checked} dead ends found");
+    }
+
+    /// A real report: an Easy TriPeaks daily resumed after closing the app (no undo
+    /// history), stuck with one card left. The Solver must go back to the start and win.
+    #[test]
+    fn solver_recovers_a_resumed_dead_end() {
+        let g: Game = serde_json::from_str(r#"{"Tripeaks": {"best_streak": 4, "cards": [42, 32, 1, 18, 7, 2, 37, 29, 40, 36, 51, 21, 50, 4, 43, 0, 46, 12, 47, 33, 34, 44, 3, 49, 26, 20, 6, 19], "difficulty": "easy", "moves": 50, "peaks_cleared": 2, "removed": [true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true], "score": 3550, "seed": 3662559895, "stock": [], "streak": 0, "used_undo": false, "waste": [8, 33, 47, 20, 34, 16, 10, 30, 44, 6, 46, 21, 24, 36, 17, 3, 39, 51, 50, 49, 27, 26, 14, 0, 28, 29, 4, 18, 43, 13, 31, 19, 7, 45, 41, 42, 2, 11, 12, 37, 15, 40, 38, 35, 5, 32, 23, 22, 48, 25, 9], "wrap": true}}"#).unwrap();
+        let start: Game = serde_json::from_str(r#"{"Tripeaks": {"best_streak": 0, "cards": [42, 32, 1, 18, 7, 2, 37, 29, 40, 36, 51, 21, 50, 4, 43, 0, 46, 12, 47, 33, 34, 44, 3, 49, 26, 20, 6, 19], "difficulty": "easy", "moves": 0, "peaks_cleared": 0, "removed": [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false], "score": 0, "seed": 3662559895, "stock": [9, 25, 48, 22, 23, 5, 35, 38, 15, 11, 41, 45, 31, 13, 28, 14, 27, 39, 17, 24, 30, 10, 16], "streak": 0, "used_undo": false, "waste": [8], "wrap": true}}"#).unwrap();
+        assert!(g.is_stuck());
+        let ans = solver_search(&g, &[], Some(&start));
+        assert!(ans.from_start, "must go back to the deal's start");
+        let mut r = start.clone();
+        for m in &ans.line {
+            assert!(r.is_legal(m), "golden move not legal");
+            r.apply(m);
+        }
+        assert!(r.is_won(), "golden line does not win");
     }
 }
