@@ -280,6 +280,8 @@ pub struct App {
     pub scroll: f32,
     pub modal_scroll: f32,
     pub modal_press: u64,
+    /// when the current dialog opened (slide-in of the side menu)
+    pub modal_t: f64,
     pub now: f64,
     pub today: Date,
     pub geo: Geo,
@@ -370,6 +372,7 @@ impl App {
             scroll: 0.0,
             modal_scroll: 0.0,
             modal_press: 0,
+            modal_t: 0.0,
             now: 0.0,
             today: today(),
             geo: Geo::default(),
@@ -456,6 +459,7 @@ impl App {
         self.modal_scroll = 0.0;
         // a click that was already under way when the dialog opened must not close it
         self.modal_press = self.ui.press_id;
+        self.modal_t = self.now;
         self.drag = None;
     }
     pub fn close_modal(&mut self) {

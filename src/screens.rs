@@ -797,39 +797,11 @@ impl App {
                 }
             }
             Modal::Menu { in_game } => {
-                let d = self.today;
-                let sound = self.prog.settings.sound;
-                let mut items: Vec<(Icon, &str, Act)> = vec![];
-                if *in_game {
-                    items.push((Icon::Grid, "Home", Act::Home));
-                }
-                items.push((Icon::Calendar, "Daily challenges", Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d })));
-                items.push((Icon::Trophy, "Rewards", Act::Open(Modal::Achievements { tab: 0 })));
-                items.push((Icon::Chart, "Statistics", Act::Open(Modal::Stats)));
-                items.push((Icon::Gear, "Settings", Act::Open(Modal::Settings { confirm_reset: false })));
-                items.push((if sound { Icon::Sound } else { Icon::Mute }, if sound { "Sound: On" } else { "Sound: Off" }, Act::ToggleSound));
-                items.push((Icon::Expand, if self.fullscreen { "Leave full screen" } else { "Full screen" }, Act::Fullscreen));
-                let rh = 56.0;
-                let (r, close) = self.dialog("Menu", 420.0, 92.0 + items.len() as f32 * (rh + 8.0), true);
+                let (a, close) = self.side_menu(*in_game);
                 keep &= !close;
-                let mut y = r.y;
-                for (icon, label, a) in items {
-                    let row = Rect::new(r.x, y, r.w, rh);
-                    let hov = self.ui.hover(row);
-                    if hov {
-                        self.ui.hand = true;
-                    }
-                    self.ui.rrect(row.x, row.y, row.w, row.h, 14.0, Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.045 }));
-                    self.ui.rrect_line(row.x, row.y, row.w, row.h, 14.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.07));
-                    self.ui.icon(icon, row.x + 18.0, row.y + (rh - 24.0) / 2.0, 24.0, GILT);
-                    self.ui.text(label, row.x + 58.0, row.y + (rh - 17.0 * 1.25) / 2.0, 17.0, Weight::Medium, TEXT);
-                    self.ui.icon(Icon::ChevR, row.x + row.w - 36.0, row.y + (rh - 20.0) / 2.0, 20.0, MUTED);
-                    if self.ui.click(row) {
-                        let stays = matches!(a, Act::ToggleSound | Act::Fullscreen);
-                        keep &= stays;
-                        act = Some(a);
-                    }
-                    y += rh + 8.0;
+                if let Some(a) = a {
+                    keep &= matches!(a, Act::ToggleSound | Act::Fullscreen);
+                    act = Some(a);
                 }
             }
         }
@@ -842,6 +814,116 @@ impl App {
         if let Some(a) = act {
             self.apply(a);
         }
+    }
+
+    /// The side menu, laid out like the APK's home "burger" menu: a full-height panel
+    /// sliding in from the left with the player's level on top, then grouped rows:
+    /// the three games (round medallions), the daily features, then options.
+    fn side_menu(&mut self, in_game: bool) -> (Option<Act>, bool) {
+        let (sw, sh) = (self.ui.w, self.ui.h);
+        let t = ((self.now - self.modal_t) / 0.22).clamp(0.0, 1.0) as f32;
+        let e = 1.0 - (1.0 - t).powi(3);
+        self.ui.rect(0.0, 0.0, sw, sh, Color::new(0.0, 0.01, 0.05, 0.6 * e));
+        let pw = (sw * 0.86).min(360.0);
+        let px = -pw * (1.0 - e);
+        self.ui.shadow(px, -40.0, pw, sh + 80.0, 0.0, 0.7 * e);
+        self.ui.rrect_grad(px, 0.0, pw, sh, 0.0, rgba("#143a78", 1.0), rgba("#071631", 1.0));
+        self.ui.rect(px + pw - 1.0, 0.0, 1.0, sh, Color::new(1.0, 1.0, 1.0, 0.14));
+        let mut act = None;
+        let mut close = false;
+
+        // header: level medallion, level and title, close
+        let hh = if sh < 520.0 { 76.0 } else { 96.0 };
+        self.ui.rrect_grad(px, 0.0, pw, hh, 0.0, Color::new(1.0, 1.0, 1.0, 0.07), Color::new(1.0, 1.0, 1.0, 0.0));
+        let lv = self.prog.level();
+        let r = hh * 0.27;
+        self.level_orb(px + 20.0 + r, hh / 2.0, r, &lv, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
+        let tx = px + 20.0 + r * 2.0 + 14.0;
+        self.ui.text(&format!("Level {}", lv.level), tx, hh / 2.0 - 22.0, 20.0, Weight::Semi, GILT2);
+        self.ui.text(season::level_title(lv.level), tx, hh / 2.0 + 2.0, 15.0, Weight::Medium, MUTED);
+        if self.ui.button(Rect::new(px + pw - 52.0, hh / 2.0 - 19.0, 38.0, 38.0), "", Some(Icon::Close), Style::Ghost) {
+            close = true;
+        }
+        self.ui.rect(px, hh - 1.0, pw, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
+
+        // rows
+        enum Row {
+            Head(&'static str),
+            Item(Option<usize>, Icon, String, Act),
+        }
+        let d = self.today;
+        let sound = self.prog.settings.sound;
+        let mut rows = vec![];
+        if in_game {
+            rows.push(Row::Item(None, Icon::Grid, "Home".into(), Act::Home));
+        }
+        rows.push(Row::Head("GAMES"));
+        for (i, k) in [GameKind::Klondike, GameKind::Pyramid, GameKind::Tripeaks].into_iter().enumerate() {
+            let icon = [Icon::Suit(0), Icon::Pyramid, Icon::Peaks][i];
+            rows.push(Row::Item(Some(i), icon, k.name().into(), Act::Open(Modal::NewGame(k))));
+        }
+        rows.push(Row::Head("DAILY"));
+        rows.push(Row::Item(None, Icon::Calendar, "Daily challenges".into(), Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d })));
+        rows.push(Row::Item(None, Icon::Trophy, "Rewards".into(), Act::Open(Modal::Achievements { tab: 0 })));
+        rows.push(Row::Item(None, Icon::Chart, "Statistics".into(), Act::Open(Modal::Stats)));
+        rows.push(Row::Head("OPTIONS"));
+        rows.push(Row::Item(None, Icon::Gear, "Settings".into(), Act::Open(Modal::Settings { confirm_reset: false })));
+        rows.push(Row::Item(None, if sound { Icon::Sound } else { Icon::Mute }, if sound { "Sound: On" } else { "Sound: Off" }.into(), Act::ToggleSound));
+        rows.push(Row::Item(None, Icon::Expand, if self.fullscreen { "Leave full screen" } else { "Full screen" }.into(), Act::Fullscreen));
+        let rh = if sh < 520.0 { 44.0 } else if sh < 720.0 { 48.0 } else { 52.0 };
+        let head_h = if sh < 720.0 { 30.0 } else { 34.0 };
+        let foot = 34.0;
+        let content_h: f32 = rows.iter().map(|r| if matches!(r, Row::Head(_)) { head_h } else { rh }).sum::<f32>() + 10.0;
+        let area = Rect::new(px, hh, pw, sh - hh - foot);
+        self.scroll_area(area, content_h);
+        self.ui.clip(Some(area));
+        let mut y = hh + 4.0 - self.modal_scroll;
+        for row in rows {
+            match row {
+                Row::Head(h) => {
+                    self.ui.text(h, px + 22.0, y + head_h - 20.0, 12.0, Weight::Semi, Color::new(0.75, 0.82, 1.0, 0.55));
+                    y += head_h;
+                }
+                Row::Item(game, icon, label, a) => {
+                    let rr = Rect::new(px, y, pw - 1.0, rh);
+                    let hov = self.ui.hover(rr) && area.contains(self.ui.mouse);
+                    if hov {
+                        self.ui.hand = true;
+                        self.ui.rect(rr.x, rr.y, rr.w, rr.h, Color::new(0.45, 0.65, 1.0, 0.14));
+                        self.ui.rect(rr.x, rr.y + 6.0, 4.0, rr.h - 12.0, GILT2);
+                    }
+                    // round medallion with a gold rim, coloured like the game's tile
+                    let (cx, cy, mr) = (px + 22.0 + 17.0, y + rh / 2.0, 17.0);
+                    let (a1, a2) = match game {
+                        Some(i) => (rgba(TILE_COLORS[i].3, 1.0), rgba(TILE_COLORS[i].4, 1.0)),
+                        None => (rgba("#2e5fae", 1.0), rgba("#173a78", 1.0)),
+                    };
+                    self.ui.circle(cx, cy + 1.5, mr + 2.0, Color::new(0.0, 0.0, 0.0, 0.35));
+                    self.ui.circle(cx, cy, mr + 2.0, if game.is_some() { GILT } else { Color::new(1.0, 1.0, 1.0, 0.16) });
+                    self.ui.circle(cx, cy, mr, a2);
+                    self.ui.circle(cx, cy - 2.0, mr - 3.0, a1);
+                    self.ui.icon(icon, cx - 9.0, cy - 9.0, 18.0, if game.is_some() { WHITE } else { GILT2 });
+                    self.ui.text(&label, px + 72.0, y + (rh - 17.0 * 1.25) / 2.0, 17.0, Weight::Medium, TEXT);
+                    if !matches!(a, Act::ToggleSound | Act::Fullscreen) {
+                        self.ui.icon(Icon::ChevR, px + pw - 36.0, y + (rh - 18.0) / 2.0, 18.0, MUTED);
+                    }
+                    if self.ui.click(rr) && area.contains(self.ui.mouse) && (self.ui.mouse - self.ui.press_at).length() < 12.0 {
+                        act = Some(a);
+                    }
+                    y += rh;
+                }
+            }
+        }
+        self.ui.clip(None);
+        self.ui.rect(px, sh - foot, pw, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        self.ui.text(&format!("T&S Solitaire Trio {}", env!("CARGO_PKG_VERSION")), px + 22.0, sh - foot + 9.0, 12.0, Weight::Medium, Color::new(0.75, 0.82, 1.0, 0.45));
+
+        // tap outside the panel closes it
+        let panel = Rect::new(px, 0.0, pw, sh);
+        if self.ui.released && !panel.contains(self.ui.mouse) && !panel.contains(self.ui.press_at) && self.ui.press_id > self.modal_press {
+            close = true;
+        }
+        (act, close)
     }
 
     fn scroll_area(&mut self, r: Rect, content_h: f32) {

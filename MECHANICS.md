@@ -153,6 +153,11 @@ Home: header (Menu, Rewards count, player level ball), then tiles: one per game 
 illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
 and small tiles for Daily challenges, Today's event and Rewards. 3 columns at 720 px and wider, else 2.
 Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
+Menu: a full-height side panel that slides in from the left (0.22 s ease-out), modelled on the layout of the APK's
+home "burger" menu: level medallion and title on top, then grouped rows (GAMES: Klondike/Pyramid/TriPeaks with
+gold-rimmed round medallions in each game's colour; DAILY: Daily challenges, Rewards, Statistics; OPTIONS:
+Settings, Sound, Full screen; Home first when opened in a game), version at the foot. Width min(86% of screen,
+360); rows 44/48/52 tall by screen height; scrolls when short; tap outside or X closes (`screens.rs side_menu`).
 
 ## Feel (`app.rs`, `table.rs`)
 
