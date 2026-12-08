@@ -70,7 +70,8 @@ jobs:
             setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/*.deb xvfb libgl1-mesa-dri
           - name: Fedora
             image: fedora:latest
-            setup: rpm --import packaging/rpm/RPM-GPG-KEY-aurora-solitaire && rpm -K pkg/*.rpm && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
+            # the signature is checked only when the package was signed (RPM_SIGNING_KEY set)
+            setup: rpm --import packaging/rpm/RPM-GPG-KEY-aurora-solitaire && if rpm -qpi pkg/*.rpm | grep -q '^Signature *:.*Key ID'; then rpm -K pkg/*.rpm; else echo "package is not signed"; fi && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
           - name: Arch Linux
             image: archlinux:latest
             setup: pacman -Syu --noconfirm xorg-server-xvfb mesa && pacman -U --noconfirm pkg/*.pkg.tar.zst
@@ -118,6 +119,14 @@ jobs:
           7z x mesa.7z -omesa x64 -r | Out-Null
           New-Item -ItemType Directory -Force softgl | Out-Null
           Copy-Item mesa/x64/opengl32.dll, mesa/x64/libgallium_wgl.dll softgl/
+      - name: Install NSIS (the installer builder; no longer on the runner image)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
       - name: Build the installer
         shell: pwsh
         run: |
