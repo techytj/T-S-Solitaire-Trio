@@ -1,12 +1,12 @@
 ; T&S Solitaire Trio Windows installer (NSIS).
-; Build: makensis /DVERSION=2.0.0 /DBIN=path\to\aurora-solitaire.exe /DOUT=path\to\setup.exe
+; Build: makensis /DVERSION=2.1.0 /DBIN=path\to\aurora-solitaire.exe /DOUT=path\to\setup.exe
 ;        [/DSOFTGL=folder with Mesa's opengl32.dll and libgallium_wgl.dll] installer.nsi
 
 Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "2.0.0"
+  !define VERSION "2.1.0"
 !endif
 !define APPNAME "T&S Solitaire Trio"
 !define EXE "aurora-solitaire.exe"
