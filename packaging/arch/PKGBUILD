@@ -1,6 +1,6 @@
 # Packs the prebuilt release (the linux tarball from build-linux.sh) for Arch Linux.
 pkgname=aurora-solitaire
-pkgver=2.1.0
+pkgver=2.1.1
 pkgrel=1
 pkgdesc="Klondike, Pyramid and TriPeaks solitaire with daily challenges and achievements"
 arch=('x86_64')

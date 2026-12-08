@@ -327,7 +327,7 @@ impl App {
         if let Some(a) = self.month_progress(x0, y, maxw) {
             act = Some(a);
         }
-        y += 112.0;
+        y += 128.0;
         self.ui.text_c(&format!("T&S Solitaire Trio {} · Esc for menu · F11 for full screen", env!("CARGO_PKG_VERSION")), w / 2.0, y, 12.0, Weight::Regular, Color::new(1.0, 1.0, 1.0, 0.35));
         y += 40.0;
 
@@ -563,7 +563,7 @@ impl App {
         let total = dim as usize * season::CHALLENGES_PER_DAY;
         let done: usize = (1..=dim).map(|d| self.prog.challenges_done_on(&Date { y: today.y, m: today.m, d }.key())).sum::<usize>().min(total);
         let frac = if total == 0 { 0.0 } else { done as f32 / total as f32 };
-        let h = 92.0;
+        let h = 108.0;
         let r = Rect::new(x, y, w, h);
         let hov = self.ui.hover(r);
         self.ui.rrect(x, y, w, h, 16.0, Color::new(1.0, 1.0, 1.0, if hov { 0.085 } else { 0.06 }));
@@ -591,6 +591,17 @@ impl App {
         // a tick where today falls, so the player can see if they are on pace
         let tx = bx + bw * (today.d as f32 / dim as f32);
         self.ui.rect(tx - 1.0, by - 4.0, 2.0, bh + 8.0, Color::new(1.0, 1.0, 1.0, 0.55));
+        // what the tick means: where you'd be if every challenge so far were done
+        let pace = (today.d as usize * season::CHALLENGES_PER_DAY).min(total);
+        let (label, col) = if done >= pace {
+            ("Today · on pace".to_string(), GILT2)
+        } else {
+            (format!("Today · {pace} to be on pace"), MUTED)
+        };
+        let ls = 11.5;
+        let lw = self.ui.measure(&label, ls, Weight::Medium);
+        let lx = (tx - lw / 2.0).clamp(bx, bx + bw - lw);
+        self.ui.text(&label, lx, by + bh + 8.0, ls, Weight::Medium, col);
         if hov {
             self.ui.hand = true;
         }
