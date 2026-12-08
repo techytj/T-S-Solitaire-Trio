@@ -14,8 +14,8 @@ fn every_daily_deal_is_relaxed() {
                 continue;
             }
             let date = format!("2026-{m:02}-{d:02}");
-            let mut all: Vec<Objective> = event_for(&date).stages;
-            all.extend(challenges_for(&date));
+            let mut all: Vec<Objective> = event_for(&date, [1, 1, 1]).stages;
+            all.extend(challenges_for(&date, [1, 1, 1]));
             for o in all {
                 let what = format!("{date} {:?} {:?} {}", o.kind, o.game, o.text);
                 assert_eq!(o.difficulty, Difficulty::Easy, "{what}");

@@ -27,3 +27,29 @@ fn every_level_deals_a_winnable_hand() {
         }
     }
 }
+
+/// Expert, Master and Grandmaster are proven winnable and need a long search;
+/// Random is dealt as-is.
+#[test]
+fn tough_tiers_and_random() {
+    for kind in [GameKind::Klondike, GameKind::Pyramid, GameKind::Tripeaks] {
+        for d in [Difficulty::Expert, Difficulty::Master, Difficulty::Grandmaster] {
+            let (min, budget) = d.tough().unwrap();
+            let (g, proven) = Game::new_with(kind, 2_024, d, Options { draw: 1, scoring: Scoring::Standard });
+            assert!(proven, "{kind:?} {d:?} no proven deal");
+            // the raw solvers (Game::solve also falls back to a casual playout)
+            let raw = |n: u32| match &g {
+                Game::Klondike(s) => aurora_core::klondike::solve(s, n).is_some(),
+                Game::Pyramid(s) => aurora_core::pyramid::solve(s, n).is_some(),
+                Game::Tripeaks(s) => aurora_core::tripeaks::solve(s, n).is_some(),
+            };
+            assert!(!raw(min), "{kind:?} {d:?} cracked too fast");
+            assert!(raw(budget), "{kind:?} {d:?} not winnable");
+        }
+        let (g, ok) = Game::new_with(kind, 99, Difficulty::Random, Options { draw: 3, scoring: Scoring::Standard });
+        assert!(ok && g.difficulty() == Difficulty::Random);
+    }
+    // Draw 3 has no Easy: it deals Medium
+    let (g, _) = Game::new_with(GameKind::Klondike, 5, Difficulty::Easy, Options { draw: 3, scoring: Scoring::Standard });
+    assert_eq!(g.difficulty(), Difficulty::Medium);
+}

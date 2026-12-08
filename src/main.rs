@@ -7,6 +7,7 @@
 mod app;
 mod art;
 mod celebrate;
+mod intro;
 mod layout;
 mod screens;
 mod sound;

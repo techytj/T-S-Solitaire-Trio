@@ -3,7 +3,8 @@
 | Component | Used for | License |
 |---|---|---|
 | [Readex Pro](https://github.com/ThomasJockin/readexpro) | Interface font (bundled, see `assets/fonts/OFL.txt`) | SIL Open Font License 1.1 |
-| [Playfair Display](https://github.com/clauseggers/Playfair-Display) | The "T&S" letters of the logo, built in as outlines (no font file shipped; see `assets/fonts/OFL-PlayfairDisplay.txt`) | SIL Open Font License 1.1 |
+| [Playfair Display](https://github.com/clauseggers/Playfair-Display) | The "T" and "S" letters of the logo, built in as outlines (no font file shipped; see `assets/fonts/OFL-PlayfairDisplay.txt`) | SIL Open Font License 1.1 |
+| [Noto Serif](https://github.com/notofonts/latin-greek-cyrillic) | The "&" of the logo, built in as an outline (no font file shipped) | SIL Open Font License 1.1 |
 | [macroquad](https://github.com/not-fl3/macroquad) / miniquad | Window, graphics, input and audio | MIT or Apache-2.0 |
 | [resvg](https://github.com/linebender/resvg) | Draws the card art and icons | MIT or Apache-2.0 |
 | [serde](https://serde.rs/) / serde_json | Saving progress and settings | MIT or Apache-2.0 |

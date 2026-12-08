@@ -10,7 +10,8 @@ pub fn passes(d: Difficulty) -> u32 {
     match d {
         Difficulty::Easy => 0,
         Difficulty::Medium => 3,
-        Difficulty::Hard => 2,
+        Difficulty::Hard | Difficulty::Expert | Difficulty::Master | Difficulty::Grandmaster => 2,
+        Difficulty::Random => 3,
     }
 }
 pub fn level_detail(d: Difficulty) -> &'static str {
@@ -18,6 +19,10 @@ pub fn level_detail(d: Difficulty) -> &'static str {
         Difficulty::Easy => "Unlimited passes · winnable deals",
         Difficulty::Medium => "3 passes through the deck · winnable deals",
         Difficulty::Hard => "2 passes through the deck · winnable deals",
+        Difficulty::Expert => "2 passes · winnable, a long hunt",
+        Difficulty::Master => "2 passes · winnable, very few ways through",
+        Difficulty::Grandmaster => "2 passes · the toughest winnable deals",
+        Difficulty::Random => "3 passes · any shuffle, may not clear · no XP",
     }
 }
 
@@ -97,10 +102,19 @@ pub fn move_band(difficulty: Difficulty) -> std::ops::RangeInclusive<usize> {
         Difficulty::Easy => 0..=48,
         Difficulty::Medium => 46..=54,
         Difficulty::Hard => 44..=usize::MAX,
+        _ => 0..=usize::MAX,
     }
 }
 
 pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
+    if difficulty == Difficulty::Random {
+        return (deal(seed, difficulty), true);
+    }
+    if let Some((min, budget)) = difficulty.tough() {
+        let check = |st: &State| solve(st, min).is_none() && solve(st, budget).is_some();
+        let (st, _, ok) = find_deal(seed, 30, |s| deal(s, difficulty), Some(&check));
+        return (st, ok);
+    }
     let check = |st: &State| solve(st, 25_000).is_some_and(|line| move_band(difficulty).contains(&line.len()));
     let (st, _, ok) = find_deal(seed, 40, |s| deal(s, difficulty), Some(&check));
     (st, ok)

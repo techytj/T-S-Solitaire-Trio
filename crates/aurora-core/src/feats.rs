@@ -1,6 +1,9 @@
 //! Skill feats for the APK-style skill awards, worked out move by move:
-//! - Klondike: the Jack, Queen and King of one suit played to a foundation back to back.
-//! - Pyramid: 3 or more cards removed in a row using only the stock and waste.
+//! (modelled on the skill achievements of the APK)
+//! - Klondike: the Jack, Queen and King of one suit played to a foundation with no moves in
+//!   between; the most cards ever in one column; waste cards used before the next draw.
+//! - Pyramid: 3 or more cards removed in a row using only the stock and waste; pyramid
+//!   cards removed with the top three waste cards one after another.
 //! - TriPeaks: a board won with the three peak tips as the last three cards cleared.
 
 use crate::cards::{rank, suit, Card};
@@ -13,6 +16,14 @@ pub struct Feats {
     /// Klondike: (suit, next rank wanted) of a J-Q-K run in progress
     royal_run: Option<(usize, u8)>,
     pub royal: bool,
+    /// Klondike: most cards seen in one tableau column
+    pub max_column: usize,
+    /// Klondike: waste cards played since the last draw, and the best such run
+    waste_run: u32,
+    pub best_waste_run: u32,
+    /// Pyramid: pyramid cards removed in a row, each paired with the waste top
+    waste_top_run: u32,
+    pub best_waste_top_run: u32,
     /// Pyramid: cards removed in a row from the stock/waste only
     stock_run: u32,
     pub best_stock_run: u32,
@@ -38,9 +49,26 @@ impl Feats {
                     }
                     _ => None,
                 };
+                self.max_column = self.max_column.max(b.tableau.iter().chain(a.tableau.iter()).map(|c| c.len()).max().unwrap_or(0));
+                match mv {
+                    Move::K(crate::klondike::Move::Draw) => self.waste_run = 0,
+                    Move::K(crate::klondike::Move::Move { from: crate::klondike::From::Waste, .. }) => {
+                        self.waste_run += 1;
+                        self.best_waste_run = self.best_waste_run.max(self.waste_run);
+                    }
+                    _ => {}
+                }
             }
             (Game::Pyramid(_), Game::Pyramid(_)) => {
                 let off_board = |r: &pyramid::Ref| !matches!(r, pyramid::Ref::Pyr(_));
+                // pyramid cards taken with the waste top, one waste card after another
+                match mv {
+                    Move::P(pyramid::Move::Pair(x, y)) if matches!((x, y), (pyramid::Ref::Waste, pyramid::Ref::Pyr(_)) | (pyramid::Ref::Pyr(_), pyramid::Ref::Waste)) => {
+                        self.waste_top_run += 1;
+                        self.best_waste_top_run = self.best_waste_top_run.max(self.waste_top_run);
+                    }
+                    _ => self.waste_top_run = 0,
+                }
                 match mv {
                     Move::P(pyramid::Move::Draw) => {}
                     Move::P(pyramid::Move::King(r)) if off_board(r) => self.stock_run += 1,
@@ -97,6 +125,33 @@ mod tests {
         f.observe(&g, &Move::P(pyramid::Move::King(pyramid::Ref::Pyr(0))), &g);
         f.observe(&g, &Move::P(pyramid::Move::King(pyramid::Ref::Waste)), &g);
         assert_eq!(f.best_stock_run, 3);
+    }
+
+    #[test]
+    fn pyramid_waste_top_run_counts_consecutive_waste_pairs() {
+        let (g, _) = Game::new(GameKind::Pyramid, 7, Difficulty::Easy);
+        let mut f = Feats::default();
+        for i in 0..3 {
+            f.observe(&g, &Move::P(pyramid::Move::Pair(pyramid::Ref::Waste, pyramid::Ref::Pyr(20 + i))), &g);
+        }
+        assert_eq!(f.best_waste_top_run, 3);
+        f.observe(&g, &Move::P(pyramid::Move::Draw), &g);
+        f.observe(&g, &Move::P(pyramid::Move::Pair(pyramid::Ref::Pyr(1), pyramid::Ref::Waste)), &g);
+        assert_eq!(f.best_waste_top_run, 3);
+    }
+
+    #[test]
+    fn klondike_waste_run_resets_on_draw() {
+        let (g, _) = Game::new(GameKind::Klondike, 7, Difficulty::Easy);
+        let mut f = Feats::default();
+        let w = Move::K(crate::klondike::Move::Move { from: crate::klondike::From::Waste, to: crate::klondike::To::Found });
+        for _ in 0..4 {
+            f.observe(&g, &w, &g);
+        }
+        f.observe(&g, &Move::K(crate::klondike::Move::Draw), &g);
+        f.observe(&g, &w, &g);
+        assert_eq!(f.best_waste_run, 4);
+        assert_eq!(f.max_column, 7);
     }
 
     #[test]

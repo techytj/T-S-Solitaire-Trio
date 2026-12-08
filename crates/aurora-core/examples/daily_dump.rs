@@ -8,8 +8,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let dates = if args.is_empty() { vec!["2026-12-07".to_string()] } else { args };
     for date in dates {
-        let ev = event_for(&date);
-        let chals = challenges_for(&date);
+        let ev = event_for(&date, [1, 1, 1]);
+        let chals = challenges_for(&date, [1, 1, 1]);
         let rows: Vec<(&str, &aurora_core::season::Objective)> = ev.stages.iter().map(|o| ("event", o)).chain(chals.iter().map(|o| ("chal", o))).collect();
         for (what, o) in rows {
             let t = Instant::now();

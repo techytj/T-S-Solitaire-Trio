@@ -186,6 +186,15 @@ impl Game {
             _ => Outcome::default(),
         }
     }
+    /// Cards cleared so far: Klondike foundations, Pyramid removed cards,
+    /// TriPeaks cards taken off the board.
+    pub fn cleared(&self) -> Vec<Card> {
+        match self {
+            Game::Klondike(s) => s.foundations.iter().flatten().copied().collect(),
+            Game::Pyramid(s) => s.found.clone(),
+            Game::Tripeaks(s) => s.cards.iter().zip(&s.removed).filter(|(_, &r)| r).map(|(&c, _)| c).collect(),
+        }
+    }
     pub fn is_won(&self) -> bool {
         match self {
             Game::Klondike(s) => klondike::is_won(s),

@@ -273,39 +273,6 @@
    "source": "src/screens.rs:176"
   },
   {
-   "name": "xp needed per level",
-   "group": "progress",
-   "value": "min(300 + 150*(level-1), 3000)",
-   "source": "crates/aurora-core/src/season.rs:20"
-  },
-  {
-   "name": "win xp base klondike",
-   "group": "progress",
-   "value": 120,
-   "source": "crates/aurora-core/src/season.rs:46-57",
-   "unit": "xp"
-  },
-  {
-   "name": "win xp base pyramid/tripeaks",
-   "group": "progress",
-   "value": 90,
-   "source": "crates/aurora-core/src/season.rs:46-57",
-   "unit": "xp"
-  },
-  {
-   "name": "win xp multiplier",
-   "group": "progress",
-   "value": "easy 1.0, medium 1.5, hard 2.0",
-   "source": "crates/aurora-core/src/season.rs:46-57"
-  },
-  {
-   "name": "achievement xp",
-   "group": "progress",
-   "value": 50,
-   "source": "crates/aurora-core/src/season.rs:59",
-   "unit": "xp"
-  },
-  {
    "name": "event bonus xp",
    "group": "progress",
    "value": 300,
@@ -315,8 +282,8 @@
   {
    "name": "event stage xp",
    "group": "progress",
-   "value": "150,250,400",
-   "source": "crates/aurora-core/src/season.rs:291"
+   "value": "tier xp: 300 easy, 500 medium, 1000 hard, 2000 expert",
+   "source": "crates/aurora-core/src/season.rs event_stage_xp"
   },
   {
    "name": "event stages per day",
@@ -327,7 +294,7 @@
   {
    "name": "achievements",
    "group": "progress",
-   "value": 52,
+   "value": 40,
    "source": "crates/aurora-core/src/progress.rs ACHIEVEMENTS"
   },
   {
@@ -432,7 +399,7 @@
   {
    "name": "solver gives no rewards",
    "group": "progress",
-   "value": "a deal where the solver was on earns no XP, achievements, crowns or event stages and is not counted in stats",
+   "value": "a deal where the solver was used still counts in stats and earns XP, victories and daily goals (as in the APK)",
    "source": "src/app.rs give_xp() / unlock() / complete_objective() / finish()"
   },
   {
@@ -462,7 +429,7 @@
   {
    "name": "per-game level",
    "group": "progress",
-   "value": "each game has its own XP and level (same curve as player level); XP earned in a game counts for both",
+   "value": "each game has its own XP and level; the player level is the best game level",
    "source": "crates/aurora-core/src/season.rs game_level()"
   },
   {
@@ -496,16 +463,79 @@
    "source": "src/app.rs SUPER_EASY_GAMES, lib.rs Game::new_starter"
   },
   {
-   "name": "award points total",
-   "group": "progress",
-   "value": 1245,
-   "source": "crates/aurora-core/src/progress.rs Achievement::points()"
-  },
-  {
-   "name": "skill award: pyramid stock run",
+   "name": "skill achievement: pyramid stock run",
    "group": "progress",
    "value": "3 cards removed in a row from stock/waste only",
    "source": "crates/aurora-core/src/feats.rs"
+  },
+  {
+   "name": "xp needed per level",
+   "group": "progress",
+   "value": "APK table: 150,800,1200,1600,1800,2000,2200,2400,2600,2650,2700 ... 5100,5250 (40 steps), then 5250",
+   "source": "crates/aurora-core/src/season.rs LEVEL_XP"
+  },
+  {
+   "name": "challenge xp",
+   "group": "progress",
+   "value": "300,500,1000,2000,3000",
+   "source": "crates/aurora-core/src/season.rs Tier::xp",
+   "unit": "xp"
+  },
+  {
+   "name": "level titles",
+   "group": "progress",
+   "value": "every 5 levels, Beginner ... Legend; Grandmaster 1-9 from 100; Bronze/Silver/Gold/Diamond at 200/300/400/500",
+   "source": "crates/aurora-core/src/season.rs level_title"
+  },
+  {
+   "name": "achievement points total",
+   "group": "progress",
+   "value": 1070,
+   "source": "crates/aurora-core/src/progress.rs ACHIEVEMENTS"
+  },
+  {
+   "name": "progress reset",
+   "group": "progress",
+   "value": "system < 3: achievements and XP cleared once, stats kept, backup progress-before-reset.json",
+   "source": "src/store.rs load"
+  },
+  {
+   "name": "level-based daily difficulty",
+   "group": "progress",
+   "value": "bands by game level 1-4/5-14/15-29/30+; challenge cap Medium/Hard/Expert/Expert, Expert band floor Medium; event stage shift -1/0/0/+1; deal rules Easy, Easy, Medium on Hard+, Medium/Hard on Expert",
+   "source": "crates/aurora-core/src/season.rs challenge_tier, event_tier, deal_rules"
+  },
+  {
+   "name": "win xp klondike",
+   "group": "progress",
+   "value": "easy..grandmaster 300,500,700,1000,2000,3000; draw 3 min 500; random 0",
+   "source": "crates/aurora-core/src/season.rs win_xp",
+   "unit": "xp"
+  },
+  {
+   "name": "win xp pyramid/tripeaks",
+   "group": "progress",
+   "value": "1 board 150..1600; 2 boards 400..4000; 3 boards 700..6000; random 0",
+   "source": "crates/aurora-core/src/season.rs win_xp",
+   "unit": "xp"
+  },
+  {
+   "name": "difficulty choices",
+   "group": "modes",
+   "value": "Easy, Medium, Hard, Expert, Master, Grandmaster, Random; Draw 3 starts at Medium; boards 1-3 for Pyramid/TriPeaks",
+   "source": "crates/aurora-core/src/cards.rs Difficulty"
+  },
+  {
+   "name": "tough tier solver positions",
+   "group": "modes",
+   "value": "expert 4000 (budget 60000), master 10000 (150000), grandmaster 25000 (150000)",
+   "source": "crates/aurora-core/src/cards.rs Difficulty::tough"
+  },
+  {
+   "name": "daily challenge types",
+   "group": "modes",
+   "value": "Solve/Board, Score, Card, Combo; Timed and Moves versions; multi-board Board challenges",
+   "source": "crates/aurora-core/src/season.rs templates"
   }
  ]
 }

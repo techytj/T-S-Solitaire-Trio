@@ -16,6 +16,10 @@ pub fn level_detail(d: Difficulty) -> &'static str {
         Difficulty::Easy => "King ↔ Ace wraps · winnable deals",
         Difficulty::Medium => "No wrap-around · winnable deals",
         Difficulty::Hard => "No wrap-around · winnable, tougher deals",
+        Difficulty::Expert => "No wrap-around · winnable, a long hunt",
+        Difficulty::Master => "No wrap-around · very few ways through",
+        Difficulty::Grandmaster => "No wrap-around · the toughest winnable deals",
+        Difficulty::Random => "No wrap-around · any shuffle · no XP",
     }
 }
 
@@ -110,10 +114,19 @@ pub fn move_band(difficulty: Difficulty) -> std::ops::RangeInclusive<usize> {
         Difficulty::Easy => 0..=48,
         Difficulty::Medium => 47..=50,
         Difficulty::Hard => 50..=usize::MAX,
+        _ => 0..=usize::MAX,
     }
 }
 
 pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
+    if difficulty == Difficulty::Random {
+        return (deal(seed, difficulty), true);
+    }
+    if let Some((min, budget)) = difficulty.tough() {
+        let check = |st: &State| solve(st, min).is_none() && solve(st, budget).is_some();
+        let (st, _, ok) = find_deal(seed, 30, |s| deal(s, difficulty), Some(&check));
+        return (st, ok);
+    }
     // every level is proven winnable; Hard also skips deals the solver cracks at once
     let check = |st: &State| {
         if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {

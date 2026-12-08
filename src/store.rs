@@ -20,6 +20,9 @@ pub struct Saved {
     pub round: u32,
     #[serde(default)]
     pub carry: i32,
+    /// Pyramid / TriPeaks: boards in the set (0 in older saves = 1)
+    #[serde(default)]
+    pub boards: u8,
     /// the solver showed moves in this deal (no rewards)
     #[serde(default)]
     pub solver_used: bool,
@@ -54,7 +57,24 @@ fn file() -> PathBuf {
 }
 
 pub fn load() -> Progress {
-    std::fs::read_to_string(file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let raw = std::fs::read_to_string(file()).ok();
+    let Some(mut p) = raw.as_deref().and_then(|s| serde_json::from_str::<Progress>(s).ok()) else {
+        return Progress { system: aurora_core::progress::SYSTEM, ..Default::default() };
+    };
+    if p.system < aurora_core::progress::SYSTEM {
+        // one-time reset to the new achievements and levels; keep a copy first
+        let backup = data_dir().join("progress-before-reset.json");
+        if !backup.exists() {
+            let _ = std::fs::write(&backup, raw.unwrap_or_default());
+        }
+        p.reset_if_old();
+        save(&p);
+    }
+    // older saves kept a daily game in the free-play slot: move it to its own
+    if p.saved_obj.is_none() && saved_game(&p).is_some_and(|s| s.daily.is_some()) {
+        p.saved_obj = p.saved.take();
+    }
+    p
 }
 
 pub fn save(p: &Progress) {
@@ -75,4 +95,13 @@ pub fn saved_game(p: &Progress) -> Option<Saved> {
 
 pub fn set_saved(p: &mut Progress, s: Option<&Saved>) {
     p.saved = s.and_then(|s| serde_json::to_value(s).ok());
+}
+
+/// The daily challenge or event stage in progress (its own slot).
+pub fn saved_obj(p: &Progress) -> Option<Saved> {
+    p.saved_obj.clone().and_then(|v| serde_json::from_value(v).ok())
+}
+
+pub fn set_saved_obj(p: &mut Progress, s: Option<&Saved>) {
+    p.saved_obj = s.and_then(|s| serde_json::to_value(s).ok());
 }

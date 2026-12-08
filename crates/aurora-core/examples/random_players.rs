@@ -30,8 +30,8 @@ fn main() {
         for d in 1..=31u32 {
             if m == 11 && d > 30 { continue; }
             let date = format!("2026-{m:02}-{d:02}");
-            let mut all = event_for(&date).stages;
-            all.extend(challenges_for(&date));
+            let mut all = event_for(&date, [1, 1, 1]).stages;
+            all.extend(challenges_for(&date, [1, 1, 1]));
             for o in all {
                 let (g, _) = Game::new_winnable(o.game, o.seed, o.difficulty);
                 let mut r = Mulberry32::new(o.seed);

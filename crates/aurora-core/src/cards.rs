@@ -74,15 +74,42 @@ pub enum Difficulty {
     Easy,
     Medium,
     Hard,
+    Expert,
+    Master,
+    Grandmaster,
+    /// Any shuffle: not checked, so it may not be winnable.
+    Random,
 }
 
 impl Difficulty {
-    pub const ALL: [Difficulty; 3] = [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard];
+    /// The choices on the New game screen, in the APK's order.
+    pub const ALL: [Difficulty; 7] = [
+        Difficulty::Easy,
+        Difficulty::Medium,
+        Difficulty::Hard,
+        Difficulty::Expert,
+        Difficulty::Master,
+        Difficulty::Grandmaster,
+        Difficulty::Random,
+    ];
+    /// The proven-winnable levels (everything but Random).
+    pub const RATED: [Difficulty; 6] = [
+        Difficulty::Easy,
+        Difficulty::Medium,
+        Difficulty::Hard,
+        Difficulty::Expert,
+        Difficulty::Master,
+        Difficulty::Grandmaster,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Difficulty::Easy => "Easy",
             Difficulty::Medium => "Medium",
             Difficulty::Hard => "Hard",
+            Difficulty::Expert => "Expert",
+            Difficulty::Master => "Master",
+            Difficulty::Grandmaster => "Grandmaster",
+            Difficulty::Random => "Random",
         }
     }
     pub fn key(self) -> &'static str {
@@ -90,6 +117,30 @@ impl Difficulty {
             Difficulty::Easy => "easy",
             Difficulty::Medium => "medium",
             Difficulty::Hard => "hard",
+            Difficulty::Expert => "expert",
+            Difficulty::Master => "master",
+            Difficulty::Grandmaster => "grandmaster",
+            Difficulty::Random => "random",
+        }
+    }
+    /// Place among the proven levels (Easy 0 ... Grandmaster 5); None for Random.
+    pub fn rank(self) -> Option<u8> {
+        Difficulty::RATED.iter().position(|&d| d == self).map(|i| i as u8)
+    }
+    /// True for a proven level at least as hard as `other`.
+    pub fn at_least(self, other: Difficulty) -> bool {
+        matches!((self.rank(), other.rank()), (Some(a), Some(b)) if a >= b)
+    }
+    /// Expert, Master and Grandmaster deals are winnable but need a long search:
+    /// (solver positions the deal must survive, budget to prove it winnable).
+    /// Measured with `examples/tier_nodes.rs`: roughly the hardest 12%, 9% and
+    /// 7% of winnable random deals.
+    pub fn tough(self) -> Option<(u32, u32)> {
+        match self {
+            Difficulty::Expert => Some((4_000, 60_000)),
+            Difficulty::Master => Some((10_000, 150_000)),
+            Difficulty::Grandmaster => Some((25_000, 150_000)),
+            _ => None,
         }
     }
 }

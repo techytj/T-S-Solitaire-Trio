@@ -15,7 +15,7 @@ const TILE_COLORS: [(&str, &str, &str, &str, &str); 3] = [
     ("#ffad3b", "#f58a1f", "#cf6410", "#ffb347", "#c2560e"),
     ("#57c96a", "#36a84c", "#227a35", "#7fe07a", "#1f7a30"),
 ];
-/// Small tiles (Daily Challenges, Today's Event, Rewards): frame, bar top/bottom, body top/bottom.
+/// Small tiles (Daily Challenges, Today's Event, Victories): frame, bar top/bottom, body top/bottom.
 const SMALL_COLORS: [(&str, &str, &str, &str, &str); 3] = [
     ("#5b7fe6", "#25459e", "#1a3580", "#2e4fb3", "#15296e"),
     ("#a37bff", "#6a42cc", "#4f2ea6", "#6d4fd6", "#c98d4a"),
@@ -33,6 +33,9 @@ fn kind_index(k: GameKind) -> usize {
 enum Act {
     Play(GameKind, Difficulty),
     Obj(Objective),
+    /// start without asking (the player already agreed to leave the current game)
+    PlayNow(GameKind, Difficulty),
+    ObjNow(Objective),
     Restart,
     NextRound,
     Resume,
@@ -68,8 +71,10 @@ fn subtitle(g: &Game) -> String {
 impl App {
     fn apply(&mut self, a: Act) {
         match a {
-            Act::Play(k, d) => self.new_game(k, d, None),
-            Act::Obj(o) => self.start_objective(o),
+            Act::Play(k, d) if self.game_in_progress() => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
+            Act::Obj(o) if self.other_obj_in_progress(&o).is_some() => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
+            Act::Play(k, d) | Act::PlayNow(k, d) => self.new_game(k, d, None),
+            Act::Obj(o) | Act::ObjNow(o) => self.start_objective(o),
             Act::Restart => self.restart(),
             Act::NextRound => self.next_round(),
             Act::Resume => self.resume(),
@@ -91,7 +96,7 @@ impl App {
                         p.hint_stock = false;
                     }
                 }
-                self.toast(Icon::Key, if on { "Solver on" } else { "Solver off" }, if on { "Solution shown · this deal earns no XP or awards." } else { "Hints only when you ask." }, true, false);
+                self.toast(Icon::Key, if on { "Solver on" } else { "Solver off" }, if on { "Step-by-step solution shown. Follow it or pause to play on your own." } else { "Hints only when you ask." }, true, false);
             }
             Act::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
@@ -104,7 +109,7 @@ impl App {
             Act::Reset => {
                 self.reset_progress();
                 self.close_modal();
-                self.toast(Icon::Check, "Progress reset", "Stats, crowns and awards were cleared.", false, true);
+                self.toast(Icon::Check, "Progress reset", "Stats, crowns and victories were cleared.", false, true);
             }
         }
     }
@@ -123,7 +128,7 @@ impl App {
             Some(o) => format!("{} · {}", o.title(), o.text),
             None => subtitle(&p.game),
         };
-        let sub = if p.round > 1 { format!("Board {} · {sub}", p.round) } else { sub };
+        let sub = if p.boards > 1 { format!("Board {} of {} · {sub}", p.round.min(p.boards as u32), p.boards) } else if p.round > 1 { format!("Board {} · {sub}", p.round) } else { sub };
         let score = match &p.game {
             Game::Klondike(s) if s.scoring == klondike::Scoring::Vegas => fmt_money(s.score as i64),
             // Cumulative Vegas shows the bank plus this game's money
@@ -337,7 +342,7 @@ impl App {
         let cg = 14.0;
         let dw = (maxw - cg * (dcols as f32 - 1.0)) / dcols as f32;
         let dh = 178.0;
-        let list = season::challenges_for(&tk);
+        let list = self.prog.challenges(&tk);
         for (i, o) in list.iter().enumerate() {
             let (c, r) = (i % dcols, i / dcols);
             let dx = x0 + c as f32 * (dw + cg);
@@ -361,7 +366,7 @@ impl App {
         }
     }
 
-    /// The menu's top bar: Menu on the left, Rewards in the middle, the player level on the right.
+    /// The menu's top bar: Menu on the left, Victories in the middle, the player level on the right.
     fn home_header(&mut self, w: f32, hh: f32) -> Option<Act> {
         let mut act = None;
         self.ui.rect(0.0, 0.0, w, hh, rgba("#0a1d40", 0.97));
@@ -385,7 +390,7 @@ impl App {
         let lw = lh * 580.0 / 185.0;
         let logo = self.logo.clone();
         self.ui.image(&logo, w / 2.0 - lw / 2.0, (hh - lh) / 2.0, lw, lh);
-        // Rewards, beside Menu when there is room (it is also in the side menu and a home tile)
+        // Victories, beside Menu when there is room (it is also in the side menu and a home tile)
         if w >= 760.0 {
             let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
             let rw = 120.0;
@@ -394,7 +399,7 @@ impl App {
             let isz = hh * 0.44;
             let cx = rr.x + rw / 2.0;
             self.ui.icon(Icon::Trophy, cx - isz / 2.0, hh * 0.08, isz, if rh { GILT2 } else { GILT });
-            self.ui.text_c(&format!("Awards {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
+            self.ui.text_c(&format!("Victories {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
             if rh {
                 self.ui.hand = true;
             }
@@ -484,7 +489,7 @@ impl App {
         self.ui.click(rect)
     }
 
-    /// The small tiles: 0 Daily Challenges, 1 Today's Event, 2 Rewards.
+    /// The small tiles: 0 Daily Challenges, 1 Today's Event, 2 Victories.
     fn small_tile(&mut self, i: usize, x: f32, y: f32, w: f32, h: f32, title_h: f32) -> Option<Act> {
         let (frame, bar_a, bar_b, body_a, body_b) = SMALL_COLORS[i];
         let rect = Rect::new(x, y, w, h);
@@ -497,7 +502,7 @@ impl App {
         self.ui.rrect_grad(x, y, w, th, 8.0, rgba(bar_a, 1.0), rgba(bar_b, 1.0));
         self.ui.rect(x, y + th - 8.0, w, 8.0, rgba(bar_b, 1.0));
         self.ui.rect(x, y + th - 2.0, w, 2.0, Color::new(1.0, 1.0, 1.0, 0.3));
-        let title = ["Daily Challenges", "Today's Event", "Rewards"][i];
+        let title = ["Daily Challenges", "Today's Event", "Victories"][i];
         let fs = (th * 0.56).min(22.0);
         let title = self.fit(title, w - 20.0, fs);
         self.ui.text_c(&title, x + w / 2.0, y + (th - fs) / 2.0 - fs * 0.08, fs, Weight::Semi, WHITE);
@@ -531,7 +536,7 @@ impl App {
             }
             1 => {
                 // the three games as coloured balls; the next stage is lit
-                let ev = season::event_for(&tk);
+                let ev = self.prog.event(&tk);
                 let stage = self.prog.event_stage(&tk) as usize;
                 let br = (body_h * 0.22).min(w * 0.11);
                 for (j, o) in ev.stages.iter().enumerate() {
@@ -559,7 +564,7 @@ impl App {
                 let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
                 let isz = (body_h * 0.5).min(w * 0.3);
                 self.ui.icon(Icon::Trophy, cx - isz / 2.0, cy - isz / 2.0 - 10.0, isz, GILT2);
-                self.ui.text_c(&format!("{unlocked} of {} awards", ACHIEVEMENTS.len()), cx, cy + isz / 2.0 - 4.0, 13.0, Weight::Medium, TEXT);
+                self.ui.text_c(&format!("{unlocked} of {} victories", ACHIEVEMENTS.len()), cx, cy + isz / 2.0 - 4.0, 13.0, Weight::Medium, TEXT);
                 (format!("{} TROPHIES · {} CROWNS", self.prog.event_trophies, self.prog.crown_count()), Act::Open(Modal::Achievements { tab: 0 }))
             }
         };
@@ -576,7 +581,7 @@ impl App {
 
     /// Today's three-stage event: one game after another.
     fn event_card(&mut self, x0: f32, y: &mut f32, maxw: f32, tk: &str) -> Option<Act> {
-        let ev = season::event_for(tk);
+        let ev = self.prog.event(tk);
         let stage = self.prog.event_stage(tk) as usize;
         let done = stage >= ev.stages.len();
         let wide = maxw >= 760.0;
@@ -718,7 +723,7 @@ impl App {
                 self.stats_body(r);
             }
             Modal::Achievements { tab } => {
-                let (r, close) = self.dialog("Awards", 760.0, 720.0, true);
+                let (r, close) = self.dialog("Victories", 760.0, 720.0, true);
                 keep &= !close;
                 let mut t = *tab;
                 self.achievements_body(r, &mut t);
@@ -733,6 +738,7 @@ impl App {
             }
             Modal::Win(info) => {
                 let title = match info.kind {
+                    _ if info.goal => "Challenge complete!",
                     GameKind::Klondike => "Solved!",
                     GameKind::Pyramid => "Pyramid cleared!",
                     GameKind::Tripeaks => "All peaks cleared!",
@@ -772,37 +778,179 @@ impl App {
                 if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Glass) {
                     let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
                     let d = self.prog.difficulty(k);
-                    act = Some(Act::Play(k, d));
+                    // no moves are left, so there is nothing to lose: no need to ask
+                    act = Some(Act::PlayNow(k, d));
+                }
+            }
+            Modal::ConfirmNew(choice) => {
+                let cur = match choice {
+                    NewChoice::Play(..) => self.free_in_progress(),
+                    NewChoice::Obj(o) => self.other_obj_in_progress(o),
+                };
+                let (r, close) = self.dialog("Leave this game?", 460.0, 250.0, true);
+                keep &= !close;
+                let what = match choice {
+                    NewChoice::Play(k, d) => format!("a new {} {} game", d.label(), k.name()),
+                    NewChoice::Obj(o) => format!("this {}", o.title().to_lowercase()),
+                };
+                let msg = format!(
+                    "Your {} game is still in progress. Starting {what} ends it, and it counts as a loss in your stats.",
+                    cur.map_or("current", |k| k.name())
+                );
+                self.ui.text_wrap(&msg, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+                let bw = (r.w - 10.0) / 2.0;
+                let by = r.y + r.h - 46.0;
+                if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Keep playing", Some(Icon::Play), Style::Glass) {
+                    keep = false;
+                }
+                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Start new", None, Style::Gold) {
+                    act = Some(match choice {
+                        NewChoice::Play(k, d) => Act::PlayNow(*k, *d),
+                        NewChoice::Obj(o) => Act::ObjNow(o.clone()),
+                    });
                 }
             }
             Modal::NewGame(k) => {
+                // laid out like the APK's chooser: the game type on top (Klondike
+                // scoring and draw, or how many boards for Pyramid / TriPeaks), every
+                // difficulty with the XP its win pays, then Play and Cancel. Choices
+                // stay a draft until Play starts a game with them.
                 let k = *k;
-                let can_restart = !self.home && self.play.as_ref().is_some_and(|p| p.kind() == k && !p.finished);
-                let (r, close) = self.dialog(&format!("New {} game", k.name()), 480.0, if can_restart { 436.0 } else { 380.0 }, true);
+                if self.draft.map_or(true, |d| d.kind != k) {
+                    let o = self.k_options();
+                    self.draft = Some(Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k) });
+                }
+                let mut dr = self.draft.unwrap();
+                let (r, close) = self.dialog(&format!("New {} game", k.name()), 520.0, 720.0, true);
                 keep &= !close;
-                let cur = self.prog.difficulty(k);
-                let mut y = r.y;
-                for d in Difficulty::ALL {
-                    let row = Rect::new(r.x, y, r.w, 76.0);
-                    let hov = self.ui.hover(row);
+                let mut y = r.y - 4.0;
+                let seg = Rect::new(r.x, y, r.w, 40.0);
+                const MODES: [(klondike::Scoring, u8); 6] = [
+                    (klondike::Scoring::Standard, 1),
+                    (klondike::Scoring::Standard, 3),
+                    (klondike::Scoring::Vegas, 1),
+                    (klondike::Scoring::Vegas, 3),
+                    (klondike::Scoring::Cumulative, 1),
+                    (klondike::Scoring::Cumulative, 3),
+                ];
+                let mode_name = |s: klondike::Scoring, d: u8| format!("{} (Draw {d})", s.label());
+                if k == GameKind::Klondike {
+                    let hov = self.ui.hover(seg);
                     if hov {
                         self.ui.hand = true;
                     }
-                    self.ui.rrect(row.x, row.y, row.w, row.h, 16.0, Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.05 }));
-                    self.ui.rrect_line(row.x, row.y, row.w, row.h, 16.0, 1.0, if d == cur { with_alpha(GILT, 0.7) } else { Color::new(1.0, 1.0, 1.0, 0.08) });
-                    self.ui.text(d.label(), row.x + 20.0, row.y + 14.0, 18.0, Weight::Semi, if d == cur { GILT2 } else { TEXT });
-                    let detail = self.fit(&level_detail(k, d).replace(" ↔ ", "–"), row.w - 72.0, 13.0);
-                    self.ui.text(&detail, row.x + 20.0, row.y + 42.0, 13.0, Weight::Regular, MUTED);
-                    self.ui.icon(Icon::ChevR, row.x + row.w - 40.0, row.y + 26.0, 22.0, MUTED);
-                    if self.ui.click(row) {
-                        self.ui.sounds_clicked = true;
-                        act = Some(Act::Play(k, d));
+                    self.ui.rrect(seg.x, seg.y, seg.w, seg.h, 12.0, Color::new(1.0, 1.0, 1.0, if hov || self.mode_menu { 0.12 } else { 0.07 }));
+                    self.ui.rrect_line(seg.x, seg.y, seg.w, seg.h, 12.0, 1.0, if self.mode_menu { with_alpha(GILT, 0.75) } else { Color::new(1.0, 1.0, 1.0, 0.14) });
+                    self.ui.text(&mode_name(dr.scoring, dr.draw), seg.x + 16.0, seg.y + 10.0, 16.0, Weight::Semi, TEXT);
+                    self.ui.icon(Icon::ChevD, seg.x + seg.w - 34.0, seg.y + 10.0, 20.0, GILT2);
+                    if self.ui.click(seg) {
+                        self.mode_menu = !self.mode_menu;
                     }
-                    y += 88.0;
+                } else if let Some(i) = self.ui.segmented(seg, &["1 board", "2 boards", "3 boards"], dr.boards as usize - 1) {
+                    dr.boards = i as u8 + 1;
                 }
-                if can_restart && self.ui.button(Rect::new(r.x, y + 2.0, r.w, 46.0), "Restart this deal", Some(Icon::Recycle), Style::Glass) {
-                    act = Some(Act::Restart);
+                y += 52.0;
+                let cap = if k == GameKind::Klondike {
+                    "Choose a difficulty · winnable deals earn XP".to_string()
+                } else {
+                    format!("Clear {} to earn the XP shown", if dr.boards == 1 { "the board".to_string() } else { format!("all {} boards", dr.boards) })
+                };
+                let cap = self.fit(&cap, r.w, 12.5);
+                self.ui.text(&cap, r.x, y, 12.5, Weight::Medium, MUTED);
+                y += 24.0;
+                let foot = 72.0;
+                let n = Difficulty::ALL.len() as f32;
+                let rh = ((r.bottom() - y - foot) / n).clamp(40.0, 66.0);
+                let tall = rh >= 54.0;
+                const TIER_COLORS: [&str; 7] = ["#3fcf8e", "#4aa8ff", "#a77bff", "#ff9b3d", "#ff5470", "#f4c95d", "#8a93ad"];
+                let draw3 = k == GameKind::Klondike && dr.draw == 3;
+                let shown = if k == GameKind::Klondike { klondike::fit_level(dr.level, dr.draw) } else { dr.level };
+                for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+                    let row = Rect::new(r.x, y, r.w, rh - 6.0);
+                    let off = draw3 && d == Difficulty::Easy;
+                    let on = d == shown && !off;
+                    let hov = !off && !self.mode_menu && self.ui.hover(row);
+                    if hov {
+                        self.ui.hand = true;
+                    }
+                    let a = if off { 0.4 } else { 1.0 };
+                    self.ui.rrect(row.x, row.y, row.w, row.h, 14.0, if on { with_alpha(GILT, 0.12) } else { Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.05 }) });
+                    self.ui.rrect_line(row.x, row.y, row.w, row.h, 14.0, if on { 1.5 } else { 1.0 }, if on { with_alpha(GILT, 0.85) } else { Color::new(1.0, 1.0, 1.0, 0.08) });
+                    self.ui.circle(row.x + 18.0, row.y + row.h / 2.0, 6.0, rgba(TIER_COLORS[i], a));
+                    let xp = season::win_xp(k, d, draw3, dr.boards);
+                    let pill = if off { "—".to_string() } else if xp == 0 { "No XP".to_string() } else { format!("+{} XP", fmt_num(xp as i64)) };
+                    let pw = self.ui.measure(&pill, 12.5, Weight::Semi) + 22.0;
+                    let pr = Rect::new(row.x + row.w - pw - 12.0, row.y + (row.h - 26.0) / 2.0, pw, 26.0);
+                    self.ui.rrect(pr.x, pr.y, pr.w, pr.h, 13.0, if xp > 0 && !off { with_alpha(GILT, 0.2) } else { Color::new(1.0, 1.0, 1.0, 0.06) });
+                    self.ui.text_c(&pill, pr.x + pr.w / 2.0, pr.y + 5.0, 12.5, Weight::Semi, if xp > 0 && !off { GILT2 } else { MUTED });
+                    let tw = pr.x - row.x - 46.0;
+                    let lc = if on { GILT2 } else { with_alpha(TEXT, a) };
+                    if tall {
+                        self.ui.text(d.label(), row.x + 36.0, row.y + row.h / 2.0 - 19.0, 16.0, Weight::Semi, lc);
+                        let detail = if off { "Draw 3 starts at Medium".to_string() } else { level_detail(k, d).replace(" ↔ ", "–") };
+                        let detail = self.fit(&detail, tw, 12.0);
+                        self.ui.text(&detail, row.x + 36.0, row.y + row.h / 2.0 + 3.0, 12.0, Weight::Regular, with_alpha(MUTED, a));
+                    } else {
+                        self.ui.text(d.label(), row.x + 36.0, row.y + row.h / 2.0 - 10.0, 15.0, Weight::Semi, lc);
+                    }
+                    // tapping a row picks it; Play starts the game
+                    if !off && !self.mode_menu && self.ui.click(row) {
+                        self.ui.sounds_clicked = true;
+                        dr.level = d;
+                    }
+                    y += rh;
                 }
+                let bw = (r.w - 12.0) / 2.0;
+                let by = r.bottom() - 48.0;
+                if !self.mode_menu && self.ui.button(Rect::new(r.x, by, bw, 48.0), "Play", Some(Icon::Play), Style::Gold) {
+                    let level = if k == GameKind::Klondike { klondike::fit_level(dr.level, dr.draw) } else { dr.level };
+                    let s = &mut self.prog.settings;
+                    if k == GameKind::Klondike {
+                        s.k_scoring = dr.scoring;
+                        s.k_draw = dr.draw;
+                    } else {
+                        s.boards.insert(k, dr.boards);
+                    }
+                    act = Some(Act::Play(k, level));
+                }
+                if !self.mode_menu && self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Cancel", None, Style::Glass) {
+                    keep = false;
+                }
+                // the open game-type list sits over the difficulty rows
+                if k == GameKind::Klondike && self.mode_menu {
+                    let ih = 42.0;
+                    let list = Rect::new(seg.x, seg.bottom() + 4.0, seg.w, ih * MODES.len() as f32 + 8.0);
+                    self.ui.shadow(list.x, list.y, list.w, list.h, 14.0, 0.7);
+                    self.ui.rrect(list.x, list.y, list.w, list.h, 14.0, rgba("#0b1230", 0.99));
+                    self.ui.rrect_line(list.x, list.y, list.w, list.h, 14.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.14));
+                    let mut picked = false;
+                    for (i, &(sc, dw)) in MODES.iter().enumerate() {
+                        let it = Rect::new(list.x + 4.0, list.y + 4.0 + i as f32 * ih, list.w - 8.0, ih);
+                        let on = (sc, dw) == (dr.scoring, dr.draw);
+                        let hov = self.ui.hover(it);
+                        if hov {
+                            self.ui.hand = true;
+                        }
+                        if on || hov {
+                            self.ui.rrect(it.x, it.y, it.w, it.h, 10.0, if on { with_alpha(GILT, 0.18) } else { Color::new(1.0, 1.0, 1.0, 0.07) });
+                        }
+                        self.ui.text(&mode_name(sc, dw), it.x + 12.0, it.y + 11.0, 15.0, if on { Weight::Semi } else { Weight::Medium }, if on { GILT2 } else { TEXT });
+                        if on {
+                            self.ui.icon(Icon::Check, it.x + it.w - 32.0, it.y + 11.0, 18.0, GILT2);
+                        }
+                        if self.ui.click(it) {
+                            dr.scoring = sc;
+                            dr.draw = dw;
+                            picked = true;
+                        }
+                    }
+                    // a pick, or a tap anywhere else, closes the list
+                    let elsewhere = self.ui.released && !list.contains(self.ui.mouse) && !seg.contains(self.ui.mouse);
+                    if picked || elsewhere {
+                        self.mode_menu = false;
+                    }
+                }
+                self.draft = Some(dr);
             }
             Modal::Menu { in_game } => {
                 let (a, close) = self.side_menu(*in_game);
@@ -872,7 +1020,7 @@ impl App {
         }
         rows.push(Row::Head("DAILY"));
         rows.push(Row::Item(None, Icon::Calendar, "Daily challenges".into(), Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d })));
-        rows.push(Row::Item(None, Icon::Medal, "Awards".into(), Act::Open(Modal::Achievements { tab: 0 })));
+        rows.push(Row::Item(None, Icon::Medal, "Victories".into(), Act::Open(Modal::Achievements { tab: 0 })));
         rows.push(Row::Item(None, Icon::Chart, "Statistics".into(), Act::Open(Modal::Stats)));
         rows.push(Row::Head("OPTIONS"));
         rows.push(Row::Item(None, Icon::Gear, "Settings".into(), Act::Open(Modal::Settings { confirm_reset: false })));
@@ -1147,7 +1295,7 @@ impl App {
             (Icon::Trophy, format!("{}", self.prog.event_trophies), "Event trophies"),
             (Icon::Crown, format!("{}", self.prog.crown_count()), "Daily crowns"),
             (Icon::Calendar, format!("{}", self.prog.perfect_days(ty, tm)), "Perfect days"),
-            (Icon::Medal, format!("{unlocked}/{}", ACHIEVEMENTS.len()), "Awards"),
+            (Icon::Medal, format!("{unlocked}/{}", ACHIEVEMENTS.len()), "Victories"),
         ];
         let bw = (r.w - 24.0) / 3.0;
         let bh = 84.0;
@@ -1162,7 +1310,7 @@ impl App {
         }
     }
 
-    /// The Awards screen, laid out like the APK's: a summary of awards and points, one tab
+    /// The Achievements screen, laid out like the APK's: a summary of awards and points, one tab
     /// per game plus Challenges, Events and Global, and a card per award with its medallion
     /// (grey until earned), points, progress bar or "Earned" date.
     fn achievements_body(&mut self, r: Rect, tab: &mut usize) {
@@ -1174,7 +1322,7 @@ impl App {
         let pts: u32 = earned.iter().map(|a| a.points()).sum();
         let total_pts: u32 = ACHIEVEMENTS.iter().map(|a| a.points()).sum();
         self.ui.icon(Icon::Medal, r.x, r.y + 2.0, 22.0, GILT2);
-        self.ui.text(&format!("{} of {} awards", earned.len(), ACHIEVEMENTS.len()), r.x + 30.0, r.y + 2.0, 16.0, Weight::Semi, TEXT);
+        self.ui.text(&format!("{} of {} victories", earned.len(), ACHIEVEMENTS.len()), r.x + 30.0, r.y + 2.0, 16.0, Weight::Semi, TEXT);
         self.ui.text_r(&format!("{pts} / {total_pts} points"), r.right(), r.y + 4.0, 14.0, Weight::Medium, GILT2);
         let by = r.y + 30.0;
         self.ui.rrect(r.x, by, r.w, 6.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.08));
@@ -1380,15 +1528,22 @@ impl App {
         self.ui.text(&label, r.x, y, 15.0, Weight::Semi, GILT2);
         y += 26.0;
         let rh = ((r.bottom() - y) / season::CHALLENGES_PER_DAY as f32).clamp(44.0, 58.0);
-        for o in season::challenges_for(&sel.key()) {
+        // challenges are fitted to the player's level in each game (season::challenge_tier)
+        let lv = self.prog.day_levels(&sel.key());
+        for o in self.prog.challenges(&sel.key()) {
             let season::ObjKind::Challenge(t) = o.kind else { continue };
             let done = self.prog.challenge_done(&o.date, o.slot());
             let tc = rgba(t.color(), 1.0);
             self.ui.rrect(r.x, y, r.w, rh - 6.0, 12.0, Color::new(1.0, 1.0, 1.0, 0.05));
             self.ui.circle(r.x + 18.0, y + (rh - 6.0) / 2.0, 6.0, if done { GILT2 } else { tc });
-            let head = format!("{} · {}", t.label(), o.game.name());
+            // the APK challenge type up front: "Medium Score Challenge · Klondike"
+            let mut head = format!("{} · {}", o.title(), o.game.name());
+            if o.difficulty != Difficulty::Easy {
+                head += &format!(" · {} deal", o.difficulty.label());
+            }
+            let head = self.fit(&head, r.w - 34.0 - 96.0, 13.5);
             self.ui.text(&head, r.x + 34.0, y + 5.0, 13.5, Weight::Semi, TEXT);
-            let goal = self.fit(o.text, r.w - 34.0 - 100.0, 11.5);
+            let goal = self.fit(&format!("{} · Lv {}", o.text, lv[o.slot() as usize]), r.w - 34.0 - 100.0, 11.5);
             self.ui.text(&goal, r.x + 34.0, y + 24.0, 11.5, Weight::Regular, MUTED);
             let br = Rect::new(r.x + r.w - 88.0, y + (rh - 6.0 - 30.0) / 2.0, 80.0, 30.0);
             if done {
@@ -1403,7 +1558,13 @@ impl App {
 
     fn win_body(&mut self, r: Rect, info: &WinInfo, act: &mut Option<Act>) {
         let mut y = r.y - 6.0;
-        let sub = if info.round > 1 { format!("{} · {} · Board {}", info.kind.name(), info.difficulty.label(), info.round) } else { format!("{} · {}", info.kind.name(), info.difficulty.label()) };
+        let sub = if info.boards > 1 {
+            format!("{} · {} · Board {} of {}", info.kind.name(), info.difficulty.label(), info.round, info.boards)
+        } else if info.round > 1 {
+            format!("{} · {} · Board {}", info.kind.name(), info.difficulty.label(), info.round)
+        } else {
+            format!("{} · {}", info.kind.name(), info.difficulty.label())
+        };
         self.ui.text(&sub, r.x, y, 14.0, Weight::Regular, MUTED);
         if info.best {
             let t = "New best score";
@@ -1433,23 +1594,27 @@ impl App {
         self.ui.text("Total", r.x, y + 4.0, 17.0, Weight::Semi, TEXT);
         self.ui.text_r(&fmt_num((info.carry + info.base + info.bonus) as i64), r.x + r.w, y - 2.0, 28.0, Weight::Semi, GILT2);
         y += 46.0;
-        if info.solver_used {
-            // solver wins earn nothing, so say so in place of the XP line
-            self.ui.icon(Icon::Key, r.x, y, 20.0, MUTED);
-            let t = self.fit("Solver used · no XP or awards", r.w - 28.0, 14.0);
-            self.ui.text(&t, r.x + 28.0, y + 1.0, 14.0, Weight::Medium, MUTED);
-        } else {
+        {
             self.ui.icon(Icon::Hint, r.x, y, 20.0, GILT2);
-            self.ui.text(&format!("+{} XP", fmt_num(info.xp as i64)), r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
-            let lv = self.prog.level();
+            let line = if info.can_next {
+                // part-way through a set: the XP comes with its last board
+                let set = season::win_xp(info.kind, info.difficulty, false, info.boards);
+                format!("Clear board {} for +{} XP", info.boards, fmt_num(set as i64))
+            } else if info.xp == 0 && info.difficulty == Difficulty::Random {
+                "Random deal · no XP".to_string()
+            } else {
+                format!("+{} XP", fmt_num(info.xp as i64))
+            };
+            let line = self.fit(&line, r.w * 0.55, 14.0);
+            self.ui.text(&line, r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
             let gl = self.prog.game_level(info.kind);
-            let lt = format!("{} Lv {} · Player Lv {}", info.kind.name(), gl.level, lv.level);
+            let lt = format!("{} Lv {} · {}", info.kind.name(), gl.level, season::game_level_title(info.kind, gl.level));
             self.ui.text_r(&lt, r.x + r.w, y + 1.0, 13.0, Weight::Medium, MUTED);
         }
         y += 30.0;
         if let Some(l) = info.game_level_up {
             self.ui.icon(Icon::Trophy, r.x, y, 20.0, GILT2);
-            self.ui.text(&format!("{} level up! You reached Level {l}", info.kind.name()), r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
+            self.ui.text(&format!("{} level up! Level {l} · {}", info.kind.name(), season::game_level_title(info.kind, l)), r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
             y += 30.0;
         }
         if let Some(l) = info.level_up {
@@ -1470,7 +1635,7 @@ impl App {
             y += 30.0;
         }
         if !info.unlocked.is_empty() {
-            self.ui.text("Achievements unlocked", r.x, y, 14.0, Weight::Semi, TEXT);
+            self.ui.text("Victories unlocked", r.x, y, 14.0, Weight::Semi, TEXT);
             y += 26.0;
             for a in info.unlocked.iter().take(4) {
                 self.ui.icon(Icon::Medal, r.x, y, 20.0, GILT2);
@@ -1483,7 +1648,16 @@ impl App {
         if self.ui.button(Rect::new(r.x, by, bw, 48.0), "Home", Some(Icon::Grid), Style::Glass) {
             *act = Some(Act::Home);
         }
-        if info.can_next {
+        if let Some(o) = &info.next_stage {
+            // Today's event: the next stage is the default choice
+            let n = match o.kind {
+                season::ObjKind::Event(s) => s + 1,
+                _ => 1,
+            };
+            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), &format!("Play stage {n}"), Some(Icon::Play), Style::Gold) {
+                *act = Some(Act::ObjNow(o.clone()));
+            }
+        } else if info.can_next {
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Next board", Some(Icon::Play), Style::Gold) {
                 *act = Some(Act::NextRound);
             }

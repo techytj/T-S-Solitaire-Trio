@@ -89,6 +89,8 @@ pub struct Play {
     /// Pyramid / TriPeaks rounds: board number and score carried from earlier boards
     pub round: u32,
     pub carry: i32,
+    /// Pyramid / TriPeaks: boards in this set (1-3); the set's XP is paid on the last
+    pub boards: u8,
     pub sel: Option<(u8, pyramid::Ref)>,
     pub auto: bool,
     pub hint_ids: Vec<u8>,
@@ -150,9 +152,12 @@ pub struct WinInfo {
     pub best: bool,
     pub round: u32,
     pub carry: i32,
+    pub boards: u8,
     pub can_next: bool,
-    /// the solver helped, so nothing was earned
-    pub solver_used: bool,
+    /// Today's event: the stage that comes next, when this win cleared one
+    pub next_stage: Option<Objective>,
+    /// the game ended because a live challenge goal was reached, not a cleared board
+    pub goal: bool,
 }
 
 pub enum Modal {
@@ -166,6 +171,24 @@ pub enum Modal {
     NewGame(GameKind),
     /// the main menu (home) or the More menu (in a game)
     Menu { in_game: bool },
+    /// a game is in progress: ask before ending it for a new one
+    ConfirmNew(NewChoice),
+}
+
+/// The New game box's pending choices (Cancel drops them).
+#[derive(Clone, Copy)]
+pub struct Draft {
+    pub kind: GameKind,
+    pub level: Difficulty,
+    pub scoring: klondike::Scoring,
+    pub draw: u8,
+    pub boards: u8,
+}
+
+/// What to start once the player agrees to leave the game in progress.
+pub enum NewChoice {
+    Play(GameKind, Difficulty),
+    Obj(Objective),
 }
 
 pub struct Toast {
@@ -211,6 +234,7 @@ pub struct Pending {
     pub obj: Option<Objective>,
     pub round: u32,
     pub carry: i32,
+    pub boards: u8,
     /// the earlier board of this run used the solver
     pub solver_used: bool,
     pub t0: f64,
@@ -313,6 +337,12 @@ pub struct App {
     pub solver_line: Vec<Move>,
     pub fullscreen: bool,
     pub selected_level: HashMap<GameKind, Difficulty>,
+    /// the Klondike game-type list in the New game box is open
+    pub mode_menu: bool,
+    /// choices made in the New game box, applied only when Play is pressed
+    pub draft: Option<Draft>,
+    /// the intro screen, while it shows at launch
+    pub intro: Option<crate::intro::Intro>,
 }
 
 pub fn today() -> Date {
@@ -368,6 +398,8 @@ impl App {
             felt: None,
             logo,
             logo_icon,
+            // scripted runs (pictures, self-tests) start straight at the menu
+            intro: script.is_none().then(|| crate::intro::Intro::new(get_time(), false)),
             thumbs: None,
             tile_tex: None,
             sounds: HashMap::new(),
@@ -399,6 +431,8 @@ impl App {
             solver_line: vec![],
             fullscreen: false,
             selected_level,
+            mode_menu: false,
+            draft: None,
         }
     }
 
@@ -437,6 +471,12 @@ impl App {
     }
 
     pub fn persist(&mut self) {
+        let Some(is_obj) = self.play.as_ref().map(|p| p.obj.is_some()) else {
+            if self.script.is_none() {
+                store::save(&self.prog);
+            }
+            return;
+        };
         let saved = self.play.as_ref().filter(|p| !p.finished).map(|p| Saved {
             game: p.game.clone(),
             elapsed: p.elapsed(self.now),
@@ -445,10 +485,16 @@ impl App {
             initial: Some(p.initial.clone()),
             round: p.round,
             carry: p.carry,
+            boards: p.boards,
             solver_used: p.solver_used,
             feats: p.feats.clone(),
         });
-        store::set_saved(&mut self.prog, saved.as_ref());
+        // free play and daily goals each keep their own game in progress
+        if is_obj {
+            store::set_saved_obj(&mut self.prog, saved.as_ref());
+        } else {
+            store::set_saved(&mut self.prog, saved.as_ref());
+        }
         if self.script.is_none() {
             store::save(&self.prog);
         }
@@ -465,6 +511,8 @@ impl App {
     pub fn open_modal(&mut self, m: Modal) {
         self.modal = Some(m);
         self.modal_scroll = 0.0;
+        self.mode_menu = false;
+        self.draft = None;
         // a click that was already under way when the dialog opened must not close it
         self.modal_press = self.ui.press_id;
         self.modal_t = self.now;
@@ -507,10 +555,33 @@ impl App {
 
     // ---------- starting and leaving games ----------
 
+    /// A free-play game has been started (a move made) and not finished, on
+    /// screen or saved. Daily challenges and events never count here.
+    pub fn game_in_progress(&self) -> bool {
+        self.free_in_progress().is_some()
+    }
+
+    /// The kind of the free-play game in progress, if any.
+    pub fn free_in_progress(&self) -> Option<GameKind> {
+        match self.play.as_ref().filter(|p| p.obj.is_none()) {
+            Some(p) => (p.started && !p.finished).then(|| p.kind()),
+            None => store::saved_game(&self.prog).filter(|s| s.started).map(|s| s.game.kind()),
+        }
+    }
+
+    /// The kind of a different daily challenge or event stage in progress, if any.
+    pub fn other_obj_in_progress(&self, o: &Objective) -> Option<GameKind> {
+        let id = o.id();
+        match self.play.as_ref().filter(|p| p.obj.is_some()) {
+            Some(p) => (p.started && !p.finished && p.obj.as_ref().is_some_and(|q| q.id() != id)).then(|| p.kind()),
+            None => store::saved_obj(&self.prog).filter(|s| s.started && s.daily.as_deref() != Some(id.as_str())).map(|s| s.game.kind()),
+        }
+    }
+
     fn abandon_current(&mut self) {
         let now = self.now;
         if let Some(p) = &self.play {
-            if p.started && !p.finished && !p.solver_used {
+            if p.started && !p.finished {
                 let (k, e, s) = (p.kind(), p.elapsed(now), p.game.score());
                 self.prog.record_result(k, false, e.round() as u32, s);
                 self.bank_vegas();
@@ -541,17 +612,42 @@ impl App {
         if self.pending.is_some() {
             return;
         }
-        self.abandon_current();
+        // Draw 3 has no Easy deals (as in the APK)
+        let difficulty = if kind == GameKind::Klondike && obj.is_none() { klondike::fit_level(difficulty, self.k_options().draw) } else { difficulty };
+        // boards in the set: daily goals are one board; the next board keeps its set
+        let boards = if let Some(o) = &obj {
+            // a Board Challenge asks for more than one board in a row
+            o.target.boards.unwrap_or(1).max(1)
+        } else if kind == GameKind::Klondike {
+            1
+        } else if round > 1 {
+            self.play.as_ref().map_or(1, |p| p.boards)
+        } else {
+            self.prog.boards(kind)
+        };
+        // a free-play game and a daily goal are kept apart: switching between
+        // them saves the one on screen instead of ending it
+        let same_slot = self.play.as_ref().is_some_and(|p| p.obj.is_some() == obj.is_some());
+        if same_slot {
+            self.abandon_current();
+        } else {
+            if let Some(p) = &mut self.play {
+                p.pause(self.now);
+            }
+            self.persist();
+        }
         self.close_modal();
         if obj.is_none() {
             self.prog.settings.difficulty.insert(kind, difficulty);
             self.selected_level.insert(kind, difficulty);
         }
-        let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed);
+        // each board of a multi-board challenge gets its own fixed deal
+        let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed.wrapping_add((round.max(1) - 1) * 7_919));
         // a player's first few games of each kind get a relaxed deal, so
         // newcomers start with wins (daily deals are always relaxed)
         let winnable = obj.is_some();
-        let starter = !winnable && self.prog.stats(kind).played < SUPER_EASY_GAMES;
+        // (only on Easy, so a harder choice is never swapped for an easier deal)
+        let starter = !winnable && difficulty == Difficulty::Easy && self.prog.stats(kind).played < SUPER_EASY_GAMES;
         let kopts = self.k_options();
         let (tx, rx) = channel();
         // the solvers recurse deeply, so deal on a thread with a roomy stack
@@ -576,10 +672,22 @@ impl App {
             return;
         }
         self.sfx(Sfx::Shuffle);
-        self.pending = Some(Pending { rx, obj, round, carry, solver_used, t0: self.now });
+        self.pending = Some(Pending { rx, obj, round, carry, boards, solver_used, t0: self.now });
     }
 
     pub fn start_objective(&mut self, o: Objective) {
+        // the day's goals were built for the player's levels now; keep them fixed
+        // for the rest of the day even if a level-up happens mid-day
+        self.prog.lock_day(&o.date);
+        // the same goal already under way: carry on with it
+        if store::saved_obj(&self.prog).is_some_and(|s| s.daily.as_deref() == Some(o.id().as_str()))
+            || self.play.as_ref().is_some_and(|p| !p.finished && p.obj.as_ref().is_some_and(|q| q.id() == o.id()))
+        {
+            if let Some(sv) = store::saved_obj(&self.prog) {
+                self.resume_from(sv);
+                return;
+            }
+        }
         let (k, d) = (o.game, o.difficulty);
         self.new_game(k, d, Some(o));
     }
@@ -590,8 +698,8 @@ impl App {
         if !p.finished || !p.won {
             return;
         }
-        let (k, d, round, carry, used) = (p.kind(), p.game.difficulty(), p.round + 1, p.total(), p.solver_used);
-        self.deal(k, d, None, round, carry, used);
+        let (k, d, round, carry, used, obj) = (p.kind(), p.game.difficulty(), p.round + 1, p.total(), p.solver_used, p.obj.clone());
+        self.deal(k, d, obj, round, carry, used);
     }
 
     /// Starts the same deal again from the beginning.
@@ -618,12 +726,27 @@ impl App {
         if let Ok((game, _verified)) = p.rx.try_recv() {
             let p = self.pending.take().unwrap();
             self.set_game(game, p.obj, 0.0, false, true, vec![], None, p.round, p.carry);
-            self.play.as_mut().unwrap().solver_used = p.solver_used;
+            let play = self.play.as_mut().unwrap();
+            play.solver_used = p.solver_used;
+            play.boards = p.boards;
         }
     }
 
+    /// Carries on with the saved free-play game.
     pub fn resume(&mut self) {
         let Some(sv) = store::saved_game(&self.prog) else { return };
+        self.resume_from(sv);
+    }
+
+    fn resume_from(&mut self, sv: Saved) {
+        // the game on screen belongs to the other slot: save it before switching
+        let switching = self.play.as_ref().is_some_and(|p| !p.finished && p.obj.is_some() != sv.daily.is_some());
+        if switching {
+            if let Some(p) = &mut self.play {
+                p.pause(self.now);
+            }
+            self.persist();
+        }
         self.close_modal();
         let now = self.now;
         if let Some(p) = &mut self.play {
@@ -637,13 +760,13 @@ impl App {
                 return;
             }
         }
-        let obj = sv.daily.as_ref().and_then(|k| Objective::from_id(k));
+        let obj = sv.daily.as_ref().and_then(|k| self.prog.objective(k));
         if let Some(o) = obj.clone() {
             // a daily deal saved before daily deals were made relaxed: deal the new one
             let first = sv.initial.as_ref().unwrap_or(&sv.game);
             let (fresh, _) = Game::new_winnable(o.game, o.seed, o.difficulty);
             if fresh.seed() != first.seed() || fresh.difficulty() != first.difficulty() {
-                store::set_saved(&mut self.prog, None);
+                store::set_saved_obj(&mut self.prog, None);
                 self.start_objective(o);
                 self.toast(Icon::Recycle, "Fresh deal", "Daily deals are now relaxed and always winnable.", false, true);
                 return;
@@ -653,6 +776,7 @@ impl App {
         let p = self.play.as_mut().unwrap();
         p.solver_used = sv.solver_used;
         p.feats = sv.feats;
+        p.boards = sv.boards.clamp(1, 3);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -673,6 +797,7 @@ impl App {
             initial,
             round: round.max(1),
             carry,
+            boards: 1,
             sel: None,
             auto: false,
             hint_ids: vec![],
@@ -958,6 +1083,13 @@ impl App {
             stock_left,
             score_before_bonus: base,
             feats: p.feats.clone(),
+            challenge: p.obj.as_ref().filter(|o| self.objective_done(o)).and_then(|o| match o.kind {
+                ObjKind::Challenge(t) => Some(t),
+                _ => None,
+            }),
+            round: p.round,
+            draw3: matches!(&p.game, Game::Klondike(s) if s.draw_count == 3),
+            cleared: p.game.cleared(),
         }
     }
 
@@ -976,7 +1108,10 @@ impl App {
             if !o.target.needs_finish() && !self.objective_done(o) {
                 let f = self.finish_ctx(false, secs, score, score);
                 if o.target.met(&f) {
-                    self.complete_objective(false);
+                    // the goal is reached: the game ends and the results open
+                    self.persist();
+                    self.later(0.38, Event::Finish);
+                    return;
                 }
             }
         }
@@ -1038,7 +1173,7 @@ impl App {
         let now = self.now;
         let p = self.play.as_ref()?;
         let o = p.obj.clone()?;
-        if p.solver_used || self.objective_done(&o) {
+        if self.objective_done(&o) {
             return None;
         }
         let rec = DailyRecord { score: p.total(), seconds: p.elapsed(now).round() as u32 };
@@ -1053,7 +1188,7 @@ impl App {
             ObjKind::Event(st) => {
                 if self.prog.mark_event_stage(&o.date, st) {
                     xp += season::EVENT_BONUS_XP;
-                    event_done = Some(season::event_for(&o.date).name);
+                    event_done = Some(self.prog.event(&o.date).name);
                 }
                 format!("Event stage {} complete", st + 1)
             }
@@ -1072,46 +1207,33 @@ impl App {
     }
 
     /// Adds XP and announces a new level.
+    /// Adds XP to the game being played (the APK levels each game on its own; the
+    /// player level shown in the header is the best of the three). Returns the new
+    /// level when the game levelled up.
     fn give_xp(&mut self, xp: u64, quiet: bool) -> Option<u32> {
-        if self.solver_used() {
+        if xp == 0 {
             return None;
         }
-        // XP earned in a game also raises that game's own level
-        if let Some(k) = self.play.as_ref().map(|p| p.kind()) {
-            let (ga, gb) = self.prog.add_game_xp(k, xp);
-            if gb > ga {
-                let title = format!("{} level {gb}!", k.name());
-                let text = format!("You are a {} {}.", k.name(), season::level_title(gb));
-                if quiet {
-                    self.later(3.0, Event::Toast(Toast { title, text, icon: Icon::Trophy, gold: true, t0: 0.0, dur: 3.4 }));
-                } else {
-                    self.toast(Icon::Trophy, &title, &text, true, false);
-                }
-            }
+        let k = self.play.as_ref().map(|p| p.kind())?;
+        self.prog.xp += xp;
+        let (ga, gb) = self.prog.add_game_xp(k, xp);
+        if gb <= ga {
+            return None;
         }
-        let (a, b) = self.prog.add_xp(xp);
-        if b > a {
-            let title = season::level_title(b);
-            if quiet {
-                self.later(2.6, Event::Toast(Toast { title: format!("Level {b}!"), text: format!("You are now a {title}."), icon: Icon::Trophy, gold: true, t0: 0.0, dur: 3.4 }));
-            } else {
-                self.toast(Icon::Trophy, &format!("Level {b}!"), &format!("You are now a {title}."), true, false);
-            }
-            return Some(b);
+        let title = format!("{} level {gb}!", k.name());
+        let text = format!("You are a {} {}.", k.name(), season::game_level_title(k, gb));
+        if quiet {
+            self.later(3.0, Event::Toast(Toast { title, text, icon: Icon::Trophy, gold: true, t0: 0.0, dur: 3.4 }));
+        } else {
+            self.toast(Icon::Trophy, &title, &text, true, false);
         }
-        None
+        Some(gb)
     }
 
     fn unlock(&mut self, won: bool, secs: u32, final_score: i32, quiet: bool) -> Vec<&'static Achievement> {
-        if self.solver_used() {
-            return vec![];
-        }
         let base = self.play.as_ref().map_or(final_score, |p| p.game.score());
         let f = self.finish_ctx(won, secs, final_score, base);
         let list = check_achievements(&mut self.prog, Some(&f), self.today, unix_now());
-        if !list.is_empty() {
-            self.give_xp(season::ACHIEVEMENT_XP * list.len() as u64, true);
-        }
         if quiet {
             if !list.is_empty() {
                 self.later(2.2, Event::Sound(Sfx::Achievement));
@@ -1120,7 +1242,7 @@ impl App {
             for (i, a) in list.iter().enumerate() {
                 let d = 0.4 + i as f64 * 0.9;
                 self.later(d, Event::Sound(Sfx::Achievement));
-                self.later(d, Event::Toast(Toast { title: "Award won!".into(), text: format!("{} · +{} pts", a.name, a.points()), icon: Icon::Medal, gold: true, t0: 0.0, dur: 3.6 }));
+                self.later(d, Event::Toast(Toast { title: "Victory unlocked!".into(), text: format!("{} · +{} pts", a.name, a.points()), icon: Icon::Medal, gold: true, t0: 0.0, dur: 3.6 }));
             }
         }
         list
@@ -1135,9 +1257,12 @@ impl App {
         p.pause(now);
         p.finished = true;
         p.won = won;
+        // a live goal ends the game before the board is cleared
+        let solved = won && p.game.is_won();
+        let goal = won && !solved;
         let secs = (p.elapsed(now).round() as u32).max(1);
         let kind = p.kind();
-        let bonus = if won {
+        let bonus = if solved {
             match kind {
                 // Vegas pays per card only, no time bonus
                 GameKind::Klondike if matches!(&p.game, Game::Klondike(s) if s.scoring.is_vegas()) => 0,
@@ -1165,18 +1290,21 @@ impl App {
         let difficulty = p.game.difficulty();
         let (round, carry) = (p.round, p.carry);
         let has_obj = p.obj.is_some();
-        let solver_used = p.solver_used;
         let prev_best = self.prog.stats(kind).best_score;
-        // solver games stay out of the statistics, which also feed achievements
-        if !solver_used {
-            self.prog.record_result(kind, won, secs, carry + total);
-        }
+        // as in the APK, using the Solver costs nothing: the game counts in the
+        // statistics and pays its XP like any other win
+        self.prog.record_result(kind, solved, secs, carry + total);
         let level_before = self.prog.level().level;
         let game_level_before = self.prog.game_level(kind).level;
         let mut xp = 0;
-        if won && !solver_used {
-            xp += season::win_xp(kind, difficulty, total);
-            self.give_xp(season::win_xp(kind, difficulty, total), true);
+        // Pyramid / TriPeaks pay the set's XP when its last board is cleared
+        let boards = self.play.as_ref().unwrap().boards.max(1);
+        let set_done = kind == GameKind::Klondike || round >= boards as u32;
+        if solved && set_done {
+            let draw3 = matches!(&self.play.as_ref().unwrap().game, Game::Klondike(s) if s.draw_count == 3);
+            let w = season::win_xp(kind, difficulty, draw3, if has_obj { 1 } else { boards });
+            xp += w;
+            self.give_xp(w, true);
         }
         let mut obj_done = None;
         let mut event_done = None;
@@ -1192,21 +1320,34 @@ impl App {
                 }
             }
         }
-        let unlocked = self.unlock(won, secs, total, true);
-        xp += season::ACHIEVEMENT_XP * unlocked.len() as u64;
+        // an event stage was just cleared: offer the next one straight away
+        let next_stage = match self.play.as_ref().unwrap().obj.as_ref() {
+            Some(o) if obj_done.is_some() && matches!(o.kind, ObjKind::Event(_)) => {
+                let st = self.prog.event_stage(&o.date) as usize;
+                self.prog.event(&o.date).stages.get(st).cloned()
+            }
+            _ => None,
+        };
+        let unlocked = self.unlock(solved, secs, total, true);
         let level_after = self.prog.level().level;
-        let level_up = (level_after > level_before).then_some(level_after);
+        // the player level is the best game level, so its level-up is the game's
+        let _ = (level_before, level_after);
+        let level_up = None;
         let game_level_after = self.prog.game_level(kind).level;
         let game_level_up = (game_level_after > game_level_before).then_some(game_level_after);
-        store::set_saved(&mut self.prog, None);
+        if has_obj {
+            store::set_saved_obj(&mut self.prog, None);
+        } else {
+            store::set_saved(&mut self.prog, None);
+        }
         if self.script.is_none() {
             store::save(&self.prog);
         }
         if won {
             self.sfx(Sfx::Win);
             self.celebrate();
-            let can_next = !has_obj && kind != GameKind::Klondike;
-            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, level_up, game_level_up, best: !solver_used && carry + total > prev_best, round, carry, can_next, solver_used };
+            let can_next = kind != GameKind::Klondike && !set_done && !goal;
+            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, level_up, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage };
             // the results open as the last cards leave the screen
             let show_at = CELEBRATE_FORM + CELEBRATE_HOLD + CELEBRATE_EXIT_SPREAD + CELEBRATE_EXIT_DUR * 0.6;
             self.later(if self.prog.settings.reduce_motion { 0.4 } else { show_at }, Event::Win(info));
@@ -1339,7 +1480,7 @@ impl App {
             return;
         }
         if !p.solver_used {
-            // the solution is on screen from here on: this deal earns nothing
+            // the solution is on screen from here on (shown on the win box; rewards are unchanged, as in the APK)
             self.play.as_mut().unwrap().solver_used = true;
             self.persist();
             return;
@@ -1480,7 +1621,7 @@ impl App {
 
     pub fn reset_progress(&mut self) {
         let settings = self.prog.settings.clone();
-        self.prog = Progress { settings, ..Default::default() };
+        self.prog = Progress { settings, system: aurora_core::progress::SYSTEM, ..Default::default() };
         self.persist();
     }
 

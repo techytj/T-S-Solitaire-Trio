@@ -7,12 +7,20 @@ use std::collections::HashSet;
 pub fn draw_count(d: Difficulty) -> u8 {
     if d == Difficulty::Easy { 1 } else { 3 }
 }
+/// Draw 3 has no Easy deals (as in the APK): it starts at Medium.
+pub fn fit_level(d: Difficulty, draw: u8) -> Difficulty {
+    if draw == 3 && d == Difficulty::Easy { Difficulty::Medium } else { d }
+}
 /// Free-play levels (cards per draw and scoring come from the Klondike options).
 pub fn level_detail(d: Difficulty) -> &'static str {
     match d {
         Difficulty::Easy => "Winnable deals",
         Difficulty::Medium => "Winnable deals · no Aces showing at the start",
         Difficulty::Hard => "Winnable deals · tougher to crack",
+        Difficulty::Expert => "Winnable · a long hunt for the way through",
+        Difficulty::Master => "Winnable · only a few lines lead home",
+        Difficulty::Grandmaster => "Winnable · the toughest deals there are",
+        Difficulty::Random => "Any shuffle · may not be winnable · no XP",
     }
 }
 
@@ -162,10 +170,21 @@ pub fn move_band(difficulty: Difficulty, draw: u8) -> std::ops::RangeInclusive<u
         (_, Difficulty::Easy) => 0..=112,
         (_, Difficulty::Medium) => 108..=122,
         (_, Difficulty::Hard) => 117..=usize::MAX,
+        _ => 0..=usize::MAX,
     }
 }
 
 pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, bool) {
+    let difficulty = fit_level(difficulty, o.draw);
+    if difficulty == Difficulty::Random {
+        // unchecked on purpose: the player chose an unknown deal
+        return (deal_with(seed, difficulty, o), true);
+    }
+    if let Some((min, budget)) = difficulty.tough() {
+        let check = |st: &State| solve(st, min).is_none() && solve(st, budget).is_some();
+        let (st, _, ok) = find_deal(seed, 30, |s| deal_with(s, difficulty, o), Some(&check));
+        return (st, ok);
+    }
     let check = |st: &State| {
         // Medium: no Ace is face up on the opening tableau
         if difficulty == Difficulty::Medium && st.tableau.iter().any(|p| p.last().is_some_and(|&c| rank(c) == 1)) {

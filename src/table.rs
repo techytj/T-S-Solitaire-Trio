@@ -29,7 +29,7 @@ impl App {
     pub async fn frame(&mut self) {
         self.now = get_time();
         self.load_sounds().await;
-        let blocking = self.modal.is_some() || self.pending.is_some();
+        let blocking = self.modal.is_some() || self.pending.is_some() || self.intro.is_some();
         self.ui.begin(blocking);
         if self.ui.w <= 1.0 || self.ui.h <= 1.0 {
             return;
@@ -57,6 +57,7 @@ impl App {
         self.draw_confetti();
         self.draw_toasts();
         self.draw_loader();
+        self.draw_intro();
         if self.ui.sounds_clicked {
             self.sfx(Sfx::Button);
         }
@@ -68,7 +69,7 @@ impl App {
     fn draw_felt(&mut self) {
         let key = self.prog.settings.felt.clone();
         if self.felt.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.felt = Some((key.clone(), art::texture(&art::felt_svg(&key), 512, 512)));
+            self.felt = Some((key.clone(), art::texture(&art::felt_svg(&key), 1024, 1024)));
         }
         clear_background(BLACK);
         let (_, t) = self.felt.as_ref().unwrap();
@@ -76,6 +77,9 @@ impl App {
     }
 
     fn keys(&mut self) {
+        if self.intro.is_some() {
+            return; // the intro takes the first key itself
+        }
         let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper);
         if is_key_pressed(KeyCode::F11) {
             self.fullscreen = !self.fullscreen;
@@ -645,9 +649,9 @@ impl App {
                 match step {
                     0 => {
                         let kind = match scene.as_str() {
-                            "pyramid" | "pyramid-win" | "pyramid-mid" => Some(GameKind::Pyramid),
+                            "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "win" | "stuck" | "newgame" | "klondike-mid" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -662,6 +666,7 @@ impl App {
                         } else {
                             match scene.as_str() {
                                 "today" => self.scroll = 1.0e6,
+                                "intro" => self.intro = Some(crate::intro::Intro::new(now, true)),
                                 "settings" => self.open_modal(Modal::Settings { confirm_reset: false }),
                                 "settings-klondike" => {
                                     self.open_modal(Modal::Settings { confirm_reset: false });
@@ -670,8 +675,8 @@ impl App {
                                 "menu" => self.open_modal(Modal::Menu { in_game: false }),
                                 "stats" => self.open_modal(Modal::Stats),
                                 "achievements" => {
-                                    // sample progress (scripted runs never save) to show earned awards
-                                    for id in ["k_first", "k_fast", "k_noundo"] {
+                                    // sample progress (scripted runs never save) to show earned achievements
+                                    for id in ["k_royal", "k_draw3", "p_fast"] {
                                         self.prog.achievements.insert(id.into(), 1_796_652_942);
                                     }
                                     self.prog.stats.entry(GameKind::Klondike).or_default().won = 7;
@@ -730,6 +735,28 @@ impl App {
                                     self.hint();
                                 }
                                 "newgame" => self.open_modal(Modal::NewGame(GameKind::Klondike)),
+                                "newgame-modes" => {
+                                    self.open_modal(Modal::NewGame(GameKind::Klondike));
+                                    self.mode_menu = true;
+                                }
+                                "confirmnew" => {
+                                    if let Some(m) = self.play.as_ref().unwrap().game.hint() {
+                                        self.do_move(m, true, true);
+                                    }
+                                    self.open_modal(Modal::ConfirmNew(NewChoice::Play(GameKind::Klondike, Difficulty::Hard)));
+                                }
+                                "pyramid-boards" => {
+                                    if let Some(p) = self.play.as_mut() {
+                                        p.boards = 3;
+                                    }
+                                }
+                                "newgame-pyramid" => {
+                                    self.prog.settings.boards.insert(GameKind::Pyramid, 2);
+                                    if let Some(p) = self.play.as_mut() {
+                                        p.boards = 2;
+                                    }
+                                    self.open_modal(Modal::NewGame(GameKind::Pyramid))
+                                }
                                 "klondike-options" => self.prog.settings.k_solver = true,
                                 "stuck" => self.open_modal(Modal::Stuck),
                                 _ => {}
@@ -743,7 +770,8 @@ impl App {
                         if scene == "solver-win" {
                             let st = self.prog.stats(GameKind::Klondike);
                             let (xp, ach) = (self.prog.xp, self.prog.achievements.len());
-                            let ok = xp == 0 && ach == 0 && st.played == 0 && self.solver_used();
+                            // as in the APK, a Solver win still pays XP and counts
+                            let ok = xp > 0 && st.won == 1 && self.solver_used();
                             println!("solver-win: xp {xp}, achievements {ach}, games counted {} -> {}", st.played, if ok { "ok" } else { "FAILED" });
                             if !ok {
                                 self.exit_code = 1;

@@ -55,7 +55,7 @@ Shows "No more moves" when play is dead (see options below). Auto-complete when 
 - **Solver = no rewards:** once the solver is on during a deal (`Play::solver_used`, set in `run_solver`,
   saved with the game, kept through Restart and Next board), that deal gives no XP, achievements, challenge
   crowns or event stages, and is left out of Statistics (so later achievement checks can't count it).
-  The Win dialog shows "Solver used · no XP or achievements" in place of the XP line. The Hint button is unaffected.
+- Solver: using it costs nothing, as in the APK (no XP penalty appears in its rules or text): a solver-assisted game counts in stats and earns XP, victories and daily goals like any other.
 - Levels: Easy winnable deals, Medium winnable deals with no Ace face up at the start, Hard winnable deals
   the solver can't crack within its first 1,500 positions (`HARD_MIN_NODES`).
 - Every hand in every game is proven winnable before it is dealt: seeds are tried (`base + i·7919`, up to
@@ -114,34 +114,63 @@ Top bar 64 px (56 px under 640 px wide): Back square (to home), XP pill with the
 that game's total XP, "Score: N" on the right. Second line (44 / 34 px): level and rules on the left,
 moves and time on the right. Bottom toolbar 74 px (64 px on phones), up to 720 px wide: New (picks a
 level), Solver (switches Solver hints on/off), Hint, Undo All (restart this deal), Undo, More (menu:
-Home, Daily challenges, Rewards, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
+Home, Daily challenges, Victories, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
 Pyramid and TriPeaks draw a darker band behind the stock row. Pyramid shows a pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the
 table's top-right corner, shrunk to stay clear of the pyramid; the selected card's row lights up (`table.rs` `pairs_chart`).
 
 ## Progress (`season.rs`, `progress.rs`)
 
-- Level XP needed: `min(300 + 150 × (level − 1), 3000)` (`season.rs:20`).
-- Titles: Novice 0-4, Apprentice 5-9, Card Shark 10-19, Expert 20-34, Master 35-49, Grandmaster 50+.
-- Win XP: base 120 (Klondike) / 90 × level multiplier 1.0 / 1.5 / 2.0, + `min(score/50, 150)` (`season.rs:46-57`).
-- Achievement +50 XP; event finished +300 XP; challenge tiers +100/150/250/400/600 XP; event stages +150/250/400 XP.
+- Levels follow the APK: each game levels on its own; XP to the next level comes from a 40-step table
+  (150, 800, 1200, 1600, 1800, 2000 … 5100, 5250), then 5,250 a level (`season.rs LEVEL_XP`, `level_need`).
+  The player level shown in the header and menu is the best game level.
+- Titles change every 5 levels: Beginner, Recruit, Enthusiast, Apprentice, Aficionado, Specialist, Graduate,
+  Talented, Skilled, Seasoned, Expert, Veteran, Pro, Card Shark, Genius, Master, Superstar, Ace, Champion,
+  Legend; from level 100 "<Game> Grandmaster 1-9", then Bronze/Silver/Gold/Diamond Grandmaster at 200/300/400/500
+  (`level_title`, `game_level_title`).
+- New game chooser (APK style, `screens.rs Modal::NewGame`): Klondike Draw 1 / Draw 3 toggle, Pyramid and
+  TriPeaks 1 / 2 / 3 boards toggle, then 7 choices with their XP: Easy, Medium, Hard, Expert, Master,
+  Grandmaster, Random. Draw 3 has no Easy (starts at Medium, `klondike::fit_level`). Expert / Master /
+  Grandmaster deals are proven winnable but must survive 4,000 / 10,000 / 25,000 solver positions
+  (`Difficulty::tough`, measured with `examples/tier_nodes.rs`); Pyramid gives them 2 passes, TriPeaks no wrap.
+  Random is any shuffle, unchecked, and earns no XP (the APK makes Random XP a premium perk).
+- Win XP (APK rewards table, `win_xp`): Klondike 300 / 500 / 700 / 1,000 / 2,000 / 3,000; Pyramid and TriPeaks
+  for a set of 1 board 150 / 250 / 350 / 500 / 800 / 1,600, 2 boards 400 / 600 / 800 / 1,200 / 2,000 / 4,000,
+  3 boards 700 / 1,000 / 1,500 / 2,000 / 3,000 / 6,000, paid when the set's last board is cleared. Losses earn no XP.
+  Starter (super-easy) deals are only used when Easy is picked.
+- Daily challenge XP by tier 300/500/1000/2000/3000; event stages 300/500/1000; event finished +300.
+  Achievements give points, not XP.
 - Daily challenges: 3 a day, one per game (Klondike, Pyramid, TriPeaks), each at a tier picked at random from the date (Easy … Expert, never Grandmaster), with at most one Expert a day, and on that day the other two are Easy; otherwise at most two Medium (`DAILY_TIERS`, `MAX_MEDIUM_PER_DAY`, `daily_tiers`); a perfect day is all 3 (`season.rs` `challenges_for`).
-- Per-game levels: every game has its own XP and level (same curve), shown on its home card and in the win box; the player level is still the total.
+- Level-based difficulty (`season.rs skill_band`, `challenge_tier`, `event_tier`, `deal_rules`): each game's
+  level puts the player in a band, New 1-4, Learning 5-14, Seasoned 15-29, Expert 30+. Daily challenges:
+  New tops out at Medium, Learning at Hard, Seasoned gets the day's roll, Expert never gets Easy. Event stages
+  (Easy/Medium/Hard) are one step easier for New and one step harder for Expert, by the level in that stage's
+  game, and pay the tier's XP. Deals: New/Learning always Easy rules; Seasoned Medium rules on Hard/Expert;
+  Expert Medium rules, Hard on Expert. Every daily deal is still checked winnable. The day's levels are fixed
+  (`Progress::day_levels`, `lock_day`) when its first challenge or event game starts. The calendar shows
+  "Tier · Game · Lv N" and the deal when harder than Easy.
+- Challenge types (APK's, `season.rs templates`): Solve (Klondike) / Board (Pyramid, TriPeaks), Score, Card and
+  Combo (TriPeaks streak), each with Timed ("in 8:00 or less") and Moves ("in no more than 130 moves") versions,
+  plus multi-board Board challenges ("Clear 2 boards", Pyramid/TriPeaks Hard+). Score and Card goals complete the
+  moment they are met (`Target::reach_score`, `cards`, counted from `Game::cleared`); Board goals need every board
+  (`Target::boards`, each board a fixed deal from the challenge seed). The type shows in the calendar and game header.
 - Daily event: 3 stages (Easy/Medium/Hard), 12 event names, trophy on completion.
-- Month badges: Bronze 10, Silver 20, Gold every day of perfect days (5/5 challenges).
-- 52 awards (`progress.rs` `ACHIEVEMENTS`): 12 per game + 16 Challenges/Events/Global. Thresholds include
-  Klondike under 180 s, 120 moves or fewer, 1,000 points; Pyramid under 120 s, 900 points;
-  TriPeaks streak 10 and 15, 5+ stock cards left, under 90 s, 8,000 points; 7-day daily streak,
-  30 crowns, 10 events, level 10 and 25, 100 wins.
-- Awards modelled on the APK's Awards: 10/50/100-win count awards per game; skill awards tracked move by move
-  (`feats.rs`): Klondike J-Q-K of one suit to a foundation back to back, Pyramid 3+ cards removed in a row
-  from the stock/waste only, TriPeaks a board won with the three peak tips as the last three cards;
-  25 Easy / 25 Medium / 10 Expert daily challenges (Grandmaster counts as Expert); played 10 daily events.
-  Each award has points (5-50, `Achievement::points`, 1,245 in all), a progress count for counting
-  awards (`Achievement::progress`) and a past-tense text once earned (`earned_desc`).
-- Awards screen (`screens.rs achievements_body`): awards and points earned with a bar; tabs All, Klondike,
-  Pyramid, TriPeaks, Challenges, Events, Global; each card shows a medallion in its group's colour with a gold
-  rim when earned (grey with a lock until then), points pill, and "Earned <date>", a progress bar "n/N" or
-  "Incomplete". Earning one shows the toast "Award won!" with name and points.
+- Month badges: Bronze 10, Silver 20, Gold every day of perfect days.
+- 40 achievements (`progress.rs ACHIEVEMENTS`, 1,070 points), modelled on the APK's:
+  Klondike 10/100 wins, J-Q-K of a suit to a foundation back to back, win never having more than 7 cards in a
+  column, 5 waste cards played in a row before drawing, win on Draw 3, win on Hard;
+  Pyramid 10/100 wins, 3 cards in a row removed from stock/waste only, top three waste cards used, Hard,
+  reach board 3, clear a board in 2 minutes; TriPeaks 10/100 wins, a 14-card streak, peak tips cleared last,
+  Hard, reach board 3, clear a board in 90 s; Challenges first, perfect day, 50 Easy/Medium/Expert, 100 in all,
+  10 per game, an Expert challenge per game under 5 minutes, gold month badge; Events first trophy, play 10,
+  10 trophies, National Solitaire Day (May 22, all stages); Global level 10 and 25.
+  Skill feats are tracked move by move (`feats.rs`). Each has points, a progress count for counting
+  achievements and a past-tense text once earned.
+- Achievements screen (`screens.rs achievements_body`): count and points earned with a bar; tabs All, Klondike,
+  Pyramid, TriPeaks, Challenges, Events, Global; medallion cards with a gold rim when earned (grey with a lock
+  until then), points pill, "Earned <date>" or a progress bar. Shown to the player as "Victories"; earning one shows "Victory unlocked!".
+- One-time reset (`Progress::system` < 3, `store.rs load`): achievements, XP and levels start fresh under the
+  new rules; stats, challenge and event history and settings are kept; the old file is copied once to
+  `progress-before-reset.json`. Scripted runs never load or save progress.
 - Daily deals are meant to be fun: every challenge and event stage deals on Easy rules
   (`Tier::rules`), and `Game::new_winnable` only accepts a deal a casual player wins by taking the
   obvious move each turn (`casual_win` in each game; Klondike follows the Hint, Pyramid takes any King
@@ -159,13 +188,13 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 
 ## Screens
 
-Home: header (Menu, Rewards count beside it from 760 px wide, the T&S logo centred, player level ball), then tiles: one per game (original
+Home: header (Menu, Victories count beside it from 760 px wide, the T&S logo centred, player level ball), then tiles: one per game (original
 illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
-and small tiles for Daily challenges, Today's event and Rewards. 3 columns at 720 px and wider, else 2.
-Dialogs: Menu, Settings, Stats, Awards, Calendar, Win, No more moves, New game (`app.rs:139-150`).
+and small tiles for Daily challenges, Today's event and Victories. 3 columns at 720 px and wider, else 2.
+Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
 Menu: a full-height side panel that slides in from the left (0.22 s ease-out), modelled on the layout of the APK's
 home "burger" menu: level medallion and title on top, then grouped rows (GAMES: Klondike/Pyramid/TriPeaks with
-gold-rimmed round medallions in each game's colour; DAILY: Daily challenges, Rewards, Statistics; OPTIONS:
+gold-rimmed round medallions in each game's colour; DAILY: Daily challenges, Victories, Statistics; OPTIONS:
 Settings, Sound, Full screen; Home first when opened in a game), version at the foot. Width min(86% of screen,
 360); rows 44/48/52 tall by screen height; scrolls when short; tap outside or X closes (`screens.rs side_menu`).
 
