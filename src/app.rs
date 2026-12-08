@@ -158,6 +158,8 @@ pub struct WinInfo {
     pub next_stage: Option<Objective>,
     /// the game ended because a live challenge goal was reached, not a cleared board
     pub goal: bool,
+    /// a daily challenge was played: its day, so the win box returns to that day's calendar
+    pub challenge_day: Option<aurora_core::progress::Date>,
 }
 
 pub enum Modal {
@@ -1328,6 +1330,10 @@ impl App {
             }
             _ => None,
         };
+        let challenge_day = match self.play.as_ref().unwrap().obj.as_ref() {
+            Some(o) if matches!(o.kind, ObjKind::Challenge(_)) => aurora_core::progress::Date::parse(&o.date),
+            _ => None,
+        };
         let unlocked = self.unlock(solved, secs, total, true);
         let level_after = self.prog.level().level;
         // the player level is the best game level, so its level-up is the game's
@@ -1347,7 +1353,7 @@ impl App {
             self.sfx(Sfx::Win);
             self.celebrate();
             let can_next = kind != GameKind::Klondike && !set_done && !goal;
-            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, level_up, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage };
+            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, level_up, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
             // the results open as the last cards leave the screen
             let show_at = CELEBRATE_FORM + CELEBRATE_HOLD + CELEBRATE_EXIT_SPREAD + CELEBRATE_EXIT_DUR * 0.6;
             self.later(if self.prog.settings.reduce_motion { 0.4 } else { show_at }, Event::Win(info));
@@ -1462,8 +1468,11 @@ impl App {
             return;
         }
         let Some(mv) = p.game.hint() else {
+            // nothing to suggest: offer the way out (Solver, Undo, Restart, New game)
             self.sfx(Sfx::Invalid);
-            self.toast(Icon::Hint, "No moves left", "Try Undo, or deal a new game.", false, true);
+            if self.modal.is_none() {
+                self.open_modal(Modal::Stuck);
+            }
             return;
         };
         self.show_move(mv, false);
@@ -1501,6 +1510,10 @@ impl App {
                         self.solver_line = ans.line;
                         if let Some(&m) = self.solver_line.first() {
                             self.show_move(m, true);
+                        } else {
+                            // no winning line anywhere in this game: say so rather than stay silent
+                            self.sfx(Sfx::Invalid);
+                            self.toast(Icon::Key, "No win on this deal", "The Solver can't find a way to win from here. Restart or deal a new game.", false, false);
                         }
                     }
                 }

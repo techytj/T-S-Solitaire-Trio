@@ -38,6 +38,8 @@ enum Act {
     ObjNow(Objective),
     Restart,
     NextRound,
+    /// back to the home screen with the daily challenges calendar open on this day
+    Challenges(Date),
     Resume,
     Home,
     Open(Modal),
@@ -79,6 +81,10 @@ impl App {
             Act::NextRound => self.next_round(),
             Act::Resume => self.resume(),
             Act::Home => self.go_home(),
+            Act::Challenges(d) => {
+                self.go_home();
+                self.open_modal(Modal::Calendar { y: d.y, m: d.m, sel: d });
+            }
             Act::Open(m) => self.open_modal(m),
             Act::Close => self.close_modal(),
             Act::Undo => self.undo(),
@@ -317,41 +323,11 @@ impl App {
         y += 2.0 * tall + gap - if cols == 3 { tall - small_h } else { 0.0 };
         y += 40.0;
 
-        // today: daily event and the three challenges (one per game)
-        let today = self.today;
-        let tk = today.key();
-        self.ui.text("Today", x0, y, 22.0, Weight::Semi, TEXT);
-        let streak = self.prog.daily_streak(today);
-        let crowns = self.prog.crown_count();
-        let info = if w < 640.0 {
-            format!("streak {streak} · {crowns} crowns")
-        } else {
-            format!("{} {}, {} · streak {} · {} crowns", weekday_name(today.weekday()), today.month_name(), today.d, streak, crowns)
-        };
-        self.ui.text_r(&info, x0 + maxw, y + 7.0, 13.0, Weight::Regular, MUTED);
-        y += 40.0;
-        if let Some(a) = self.event_card(x0, &mut y, maxw, &tk) {
+        // this month's daily challenges as one progress bar (the calendar has the detail)
+        if let Some(a) = self.month_progress(x0, y, maxw) {
             act = Some(a);
         }
-        y += 26.0;
-        let done_n = self.prog.challenges_done_on(&tk);
-        self.ui.text("Daily challenges", x0, y, 18.0, Weight::Semi, TEXT);
-        self.ui.text_r(&format!("{done_n} of {} done", season::CHALLENGES_PER_DAY), x0 + maxw, y + 3.0, 13.0, Weight::Medium, if done_n >= season::CHALLENGES_PER_DAY { GILT2 } else { MUTED });
-        y += 34.0;
-        let dcols = if maxw >= 760.0 { 3 } else if maxw >= 520.0 { 2 } else { 1 };
-        let cg = 14.0;
-        let dw = (maxw - cg * (dcols as f32 - 1.0)) / dcols as f32;
-        let dh = 178.0;
-        let list = self.prog.challenges(&tk);
-        for (i, o) in list.iter().enumerate() {
-            let (c, r) = (i % dcols, i / dcols);
-            let dx = x0 + c as f32 * (dw + cg);
-            let dy = y + r as f32 * (dh + cg);
-            if let Some(a) = self.challenge_card(o, dx, dy, dw, dh) {
-                act = Some(a);
-            }
-        }
-        y += list.len().div_ceil(dcols) as f32 * (dh + cg) + 20.0;
+        y += 112.0;
         self.ui.text_c(&format!("T&S Solitaire Trio {} · Esc for menu · F11 for full screen", env!("CARGO_PKG_VERSION")), w / 2.0, y, 12.0, Weight::Regular, Color::new(1.0, 1.0, 1.0, 0.35));
         y += 40.0;
 
@@ -579,102 +555,50 @@ impl App {
         self.ui.click(rect).then_some(act)
     }
 
-    /// Today's three-stage event: one game after another.
-    fn event_card(&mut self, x0: f32, y: &mut f32, maxw: f32, tk: &str) -> Option<Act> {
-        let ev = self.prog.event(tk);
-        let stage = self.prog.event_stage(tk) as usize;
-        let done = stage >= ev.stages.len();
-        let wide = maxw >= 760.0;
-        let eh = if wide { 156.0 } else { 254.0 };
-        let (x, yy) = (x0, *y);
-        let mut act = None;
-        self.ui.glass(x, yy, maxw, eh, 20.0);
-        self.ui.rrect_grad(x + 1.0, yy + 1.0, maxw - 2.0, eh - 2.0, 20.0, rgba("#a77bff", 0.20), rgba("#4aa8ff", 0.04));
-        self.ui.rrect_line(x, yy, maxw, eh, 20.0, 1.2, if done { with_alpha(GILT, 0.7) } else { Color::new(1.0, 1.0, 1.0, 0.12) });
-        self.ui.text("DAILY EVENT", x + 22.0, yy + 18.0, 11.5, Weight::Semi, GILT);
-        self.ui.text(ev.name, x + 22.0, yy + 36.0, 22.0, Weight::Semi, TEXT);
-        let leftw = if wide { maxw * 0.36 } else { maxw - 44.0 };
-        let blurb = self.fit(ev.blurb, leftw, 13.0);
-        self.ui.text(&blurb, x + 22.0, yy + 70.0, 13.0, Weight::Regular, MUTED);
-        let line = if done {
-            format!("Complete · trophy earned · {} trophies in all", self.prog.event_trophies)
-        } else {
-            let o = &ev.stages[stage];
-            format!("Stage {} · {}: {}", stage + 1, o.game.name(), o.text)
-        };
-        let line = self.fit(&line, leftw, 12.5);
-        self.ui.text(&line, x + 22.0, yy + 94.0, 12.5, Weight::Medium, GILT2);
-        // stage track
-        let (t0, t1, ty) = if wide { (x + 22.0 + leftw + 40.0, x + maxw - 22.0 - 180.0 - 70.0, yy + 62.0) } else { (x + 40.0, x + maxw - 40.0, yy + 140.0) };
-        let n = ev.stages.len();
-        let step = (t1 - t0) / (n as f32 - 1.0).max(1.0);
-        for i in 0..n.saturating_sub(1) {
-            let a = t0 + i as f32 * step;
-            let c = if i < stage { GILT } else { Color::new(1.0, 1.0, 1.0, 0.14) };
-            self.ui.rect(a + 18.0, ty - 1.5, step - 36.0, 3.0, c);
+    /// Daily challenges completed this month, out of every challenge the month offers.
+    /// Clicking it opens the challenges calendar on today.
+    fn month_progress(&mut self, x: f32, y: f32, w: f32) -> Option<Act> {
+        let today = self.today;
+        let dim = today.days_in_month();
+        let total = dim as usize * season::CHALLENGES_PER_DAY;
+        let done: usize = (1..=dim).map(|d| self.prog.challenges_done_on(&Date { y: today.y, m: today.m, d }.key())).sum::<usize>().min(total);
+        let frac = if total == 0 { 0.0 } else { done as f32 / total as f32 };
+        let h = 92.0;
+        let r = Rect::new(x, y, w, h);
+        let hov = self.ui.hover(r);
+        self.ui.rrect(x, y, w, h, 16.0, Color::new(1.0, 1.0, 1.0, if hov { 0.085 } else { 0.06 }));
+        self.ui.rrect_line(x, y, w, h, 16.0, 1.0, Color::new(1.0, 1.0, 1.0, if hov { 0.20 } else { 0.12 }));
+        let px = if w < 520.0 { 16.0 } else { 22.0 };
+        let isz = 22.0;
+        self.ui.icon(Icon::Calendar, x + px, y + 16.0, isz, GILT2);
+        let title = format!("{} challenges", today.month_name());
+        self.ui.text(&title, x + px + isz + 10.0, y + 17.0, 17.0, Weight::Semi, TEXT);
+        let pct = (frac * 100.0).round() as u32;
+        let right = if w < 520.0 { format!("{done}/{total}") } else { format!("{done} of {total} completed · {pct}%") };
+        self.ui.text_r(&right, x + w - px, y + 19.0, 13.0, Weight::Medium, if done >= total { GILT2 } else { MUTED });
+        // the bar
+        let bx = x + px;
+        let bw = w - 2.0 * px;
+        let by = y + 56.0;
+        let bh = 14.0;
+        self.ui.rrect(bx, by, bw, bh, bh / 2.0, Color::new(0.0, 0.0, 0.0, 0.28));
+        self.ui.rrect_line(bx, by, bw, bh, bh / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        if done > 0 {
+            let fw = (bw * frac).max(bh);
+            self.ui.rrect_grad(bx, by, fw, bh, bh / 2.0, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
+            self.ui.rrect(bx + 3.0, by + 2.0, (fw - 6.0).max(0.0), bh * 0.32, bh * 0.16, Color::new(1.0, 1.0, 1.0, 0.28));
         }
-        for (i, o) in ev.stages.iter().enumerate() {
-            let cx = t0 + i as f32 * step;
-            if i < stage {
-                self.ui.circle(cx, ty, 17.0, GILT);
-                self.ui.icon(Icon::Check, cx - 10.0, ty - 10.0, 20.0, INK);
-            } else {
-                self.ui.circle(cx, ty, 17.0, Color::new(1.0, 1.0, 1.0, if i == stage { 0.12 } else { 0.06 }));
-                self.ui.rrect_line(cx - 17.0, ty - 17.0, 34.0, 34.0, 17.0, 1.5, if i == stage { GILT } else { Color::new(1.0, 1.0, 1.0, 0.18) });
-                self.ui.text_c(&(i + 1).to_string(), cx, ty - 9.0, 15.0, Weight::Semi, if i == stage { GILT2 } else { MUTED });
-            }
-            self.ui.text_c(o.game.name(), cx, ty + 24.0, 12.5, Weight::Medium, TEXT);
-            self.ui.text_c(&format!("+{} XP", o.xp), cx, ty + 42.0, 11.0, Weight::Regular, MUTED);
+        // a tick where today falls, so the player can see if they are on pace
+        let tx = bx + bw * (today.d as f32 / dim as f32);
+        self.ui.rect(tx - 1.0, by - 4.0, 2.0, bh + 8.0, Color::new(1.0, 1.0, 1.0, 0.55));
+        if hov {
+            self.ui.hand = true;
         }
-        let br = if wide { Rect::new(x + maxw - 22.0 - 180.0, yy + (eh - 46.0) / 2.0, 180.0, 46.0) } else { Rect::new(x + 22.0, yy + eh - 20.0 - 46.0, maxw - 44.0, 46.0) };
-        if done {
-            self.ui.icon(Icon::Trophy, br.x + br.w / 2.0 - 60.0, br.y + 11.0, 24.0, GILT2);
-            self.ui.text("Trophy earned", br.x + br.w / 2.0 - 30.0, br.y + 14.0, 15.0, Weight::Semi, GILT2);
-        } else if self.ui.button(br, &format!("Play stage {}", stage + 1), Some(Icon::Play), Style::Gold) {
-            act = Some(Act::Obj(ev.stages[stage].clone()));
+        if self.ui.click(r) {
+            return Some(Act::Open(Modal::Calendar { y: today.y, m: today.m, sel: today }));
         }
-        *y += eh;
-        act
+        None
     }
-
-    fn challenge_card(&mut self, o: &Objective, dx: f32, dy: f32, dw: f32, dh: f32) -> Option<Act> {
-        let season::ObjKind::Challenge(tier) = o.kind else { return None };
-        let done = self.prog.challenge_done(&o.date, o.slot());
-        let tc = rgba(tier.color(), 1.0);
-        self.ui.glass(dx, dy, dw, dh, 18.0);
-        self.ui.rrect_grad(dx + 1.0, dy + 1.0, dw - 2.0, 60.0, 18.0, with_alpha(tc, 0.16), with_alpha(tc, 0.0));
-        if done {
-            self.ui.rrect_line(dx, dy, dw, dh, 18.0, 1.5, with_alpha(GILT, 0.6));
-        }
-        let label = tier.label();
-        let pw = self.ui.measure(label, 12.0, Weight::Semi) + 22.0;
-        self.ui.rrect(dx + 16.0, dy + 16.0, pw, 24.0, 12.0, with_alpha(tc, 0.22));
-        self.ui.text_c(label, dx + 16.0 + pw / 2.0, dy + 20.0, 12.0, Weight::Semi, tc);
-        if done {
-            self.ui.icon(Icon::Crown, dx + dw - 16.0 - 22.0, dy + 17.0, 22.0, GILT2);
-        } else {
-            self.ui.text_r(&format!("+{} XP", o.xp), dx + dw - 16.0, dy + 21.0, 12.0, Weight::Medium, MUTED);
-        }
-        self.ui.text(o.game.name(), dx + 16.0, dy + 52.0, 17.0, Weight::Semi, TEXT);
-        let lines = self.ui.wrap(o.text, dw - 32.0, 12.5, Weight::Regular);
-        for (li, l) in lines.iter().take(2).enumerate() {
-            self.ui.text(l, dx + 16.0, dy + 80.0 + li as f32 * 18.0, 12.5, Weight::Regular, MUTED);
-        }
-        let br = Rect::new(dx + 16.0, dy + dh - 16.0 - 38.0, dw - 32.0, 38.0);
-        if done {
-            let rec = self.prog.challenges.get(&o.date).and_then(|m| m.get(&o.slot()));
-            let t = rec.map_or("Completed".to_string(), |r| format!("Done · {} pts · {}", fmt_num(r.score as i64), fmt_time(r.seconds as f64)));
-            let t = self.fit(&t, dw - 32.0, 13.0);
-            self.ui.text(&t, dx + 16.0, br.y + 10.0, 13.0, Weight::Medium, GILT2);
-            None
-        } else if self.ui.button(br, "Play", Some(Icon::Play), Style::Gold) {
-            Some(Act::Obj(o.clone()))
-        } else {
-            None
-        }
-    }
-
-    // ---------- dialogs ----------
 
     /// Draws the dim backdrop and the dialog card; returns the content rect.
     fn dialog(&mut self, title: &str, w: f32, h: f32, closable: bool) -> (Rect, bool) {
@@ -1656,6 +1580,11 @@ impl App {
             };
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), &format!("Play stage {n}"), Some(Icon::Play), Style::Gold) {
                 *act = Some(Act::ObjNow(o.clone()));
+            }
+        } else if let (Some(d), false) = (info.challenge_day, info.can_next) {
+            // a daily challenge: back to that day's challenges, not another game
+            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Challenges", Some(Icon::Calendar), Style::Gold) {
+                *act = Some(Act::Challenges(d));
             }
         } else if info.can_next {
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Next board", Some(Icon::Play), Style::Gold) {

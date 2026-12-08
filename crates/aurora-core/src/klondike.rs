@@ -193,7 +193,9 @@ pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, b
         if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
             return false;
         }
-        solve(st, 30_000).is_some_and(|line| move_band(difficulty, o.draw).contains(&line.len()))
+        // the bands were measured with unlimited passes; Vegas lines are shorter, so any winning line counts
+        let band = if o.scoring.is_vegas() { 0..=usize::MAX } else { move_band(difficulty, o.draw) };
+        solve(st, 30_000).is_some_and(|line| band.contains(&line.len()))
     };
     let (st, _, ok) = find_deal(seed, 30, |s| deal_with(s, difficulty, o), Some(&check));
     (st, ok)
@@ -359,7 +361,7 @@ pub fn auto_step(st: &State) -> Option<Move> {
             return Some(Move::Move { from: From::Waste, to: To::Found });
         }
     }
-    if !st.stock.is_empty() || !st.waste.is_empty() {
+    if is_legal(st, &Move::Draw) {
         return Some(Move::Draw);
     }
     None
@@ -462,7 +464,7 @@ pub fn hint(st: &State) -> Option<Move> {
     if let Some(m) = candidate_moves(st, false).into_iter().next() {
         return Some(m);
     }
-    if !st.stock.is_empty() || !st.waste.is_empty() {
+    if is_legal(st, &Move::Draw) {
         return Some(Move::Draw);
     }
     None
@@ -515,6 +517,11 @@ fn key_of(st: &State, k: &mut Vec<u8>) {
     k.extend_from_slice(&st.stock);
     k.push(253);
     k.extend_from_slice(&st.waste);
+    if max_passes(st).is_some() {
+        // Vegas: the same layout with fewer trips through the deck used is a different (better) spot
+        k.push(252);
+        k.push(st.recycles.min(250) as u8);
+    }
 }
 
 /// Returns a winning move list within `budget` search nodes, or None.
@@ -567,7 +574,7 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
             Some(m) => vec![m],
             None => candidate_moves(&cx.st, true),
         };
-        if auto.is_none() && (!cx.st.stock.is_empty() || !cx.st.waste.is_empty()) {
+        if auto.is_none() && is_legal(&cx.st, &Move::Draw) {
             moves.push(Move::Draw);
         }
         for m in moves {
@@ -679,6 +686,27 @@ pub fn is_stuck(st: &State) -> bool {
 #[cfg(test)]
 mod vegas_tests {
     use super::*;
+    #[test]
+    fn vegas_solutions_respect_the_pass_limit() {
+        // every move of a found line (and every hint) must be legal, or the Solver shows nothing
+        for draw in [1u8, 3] {
+            let o = Options { draw, scoring: Scoring::Vegas };
+            let mut found = 0;
+            for seed in 1..40u32 {
+                let st = deal_with(seed, Difficulty::Easy, o);
+                for line in [solve(&st, 40_000), casual_line(&st)].into_iter().flatten() {
+                    let mut s = st.clone();
+                    for m in &line {
+                        assert!(is_legal(&s, m), "draw {draw} seed {seed}: illegal {m:?}");
+                        apply(&mut s, m);
+                    }
+                    assert!(is_won(&s));
+                    found += 1;
+                }
+            }
+            assert!(found > 0, "draw {draw}: no Vegas deal solved");
+        }
+    }
     #[test]
     fn vegas_rules() {
         let o = Options { draw: 1, scoring: Scoring::Vegas };
