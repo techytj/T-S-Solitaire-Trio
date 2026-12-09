@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
-members = [".", "crates/aurora-core"]
+members = [".", "crates/tstrio-core"]
 
 [workspace.package]
-version = "2.1.1"
+version = "2.2.0"
 edition = "2021"
 license = "MIT"
 authors = ["techytj"]
 repository = "https://github.com/techytj/T-S-Solitaire-Trio"
 
 [package]
-name = "aurora-solitaire"
+name = "tstrio"
 description = "Klondike, Pyramid and TriPeaks solitaire with daily challenges and achievements"
 version.workspace = true
 edition.workspace = true
@@ -20,11 +20,11 @@ repository.workspace = true
 build = "build.rs"
 
 [[bin]]
-name = "aurora-solitaire"
+name = "tstrio"
 path = "src/main.rs"
 
 [dependencies]
-aurora-core = { path = "crates/aurora-core" }
+tstrio-core = { path = "crates/tstrio-core" }
 macroquad = { version = "0.4.16", default-features = false, features = ["audio"] }
 resvg = { version = "0.50", default-features = false, features = ["text"] }
 serde = { version = "1", features = ["derive"] }

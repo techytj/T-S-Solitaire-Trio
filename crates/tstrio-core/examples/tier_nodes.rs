@@ -1,7 +1,7 @@
 //! Measures how many solver positions random deals need, to set the Expert /
 //! Master / Grandmaster thresholds. cargo run --release --example tier_nodes
-use aurora_core::klondike::{self, Options, Scoring};
-use aurora_core::{pyramid, tripeaks, Difficulty};
+use tstrio_core::klondike::{self, Options, Scoring};
+use tstrio_core::{pyramid, tripeaks, Difficulty};
 use std::time::Instant;
 
 const STEPS: [u32; 7] = [300, 1_500, 4_000, 10_000, 25_000, 60_000, 150_000];

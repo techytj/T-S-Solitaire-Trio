@@ -9,7 +9,7 @@ line ranges for larger blocks (achievement list, challenge templates) come from 
 
 | Part | File | What it does |
 |---|---|---|
-| Rules engine (no I/O) | `crates/aurora-core/src/` | `cards.rs` deck + seeded RNG, `klondike.rs` / `pyramid.rs` / `tripeaks.rs` rules + solvers, `progress.rs` stats/daily/achievements, `season.rs` XP, levels, challenges, events, badges, `lib.rs` the `Game`/`Move` wrapper |
+| Rules engine (no I/O) | `crates/tstrio-core/src/` | `cards.rs` deck + seeded RNG, `klondike.rs` / `pyramid.rs` / `tripeaks.rs` rules + solvers, `progress.rs` stats/daily/achievements, `season.rs` XP, levels, challenges, events, badges, `lib.rs` the `Game`/`Move` wrapper |
 | App | `src/` | `main.rs` window + command-line, `app.rs` game flow (deal, move, undo, hint, finish, XP), `table.rs` frame loop, input, card drawing, scripted runs, `screens.rs` HUD, home and dialogs, `layout.rs` card positions, `art.rs` SVG card art, `sound.rs` synthesized sounds, `ui.rs` widgets, `store.rs` saving |
 | Packaging | `packaging/`, `.github/workflows/release.yml` | deb / rpm / Arch / tar.gz / Windows NSIS installer (paths still assume the old `native/` folder; untested here) |
 
@@ -220,9 +220,9 @@ TriPeaks' streak tone already restarts on every draw (`app.rs` `do_move`, `Play:
 - Both (and the old `--selftest` / `--shot`) start with empty progress and never save,
   so your real progress file is never touched.
 - A normal start uses the same progress file as the installed game
-  (`~/.local/share/aurora-solitaire/progress.json`). If it can't be read, the game starts with
+  (`~/.local/share/tstrio/progress.json`). If it can't be read, the game starts with
   empty progress and saves that over it, so keep `Progress` changes backward compatible
-  (`#[serde(default)]`) or set `AURORA_DATA_DIR` while developing.
+  (`#[serde(default)]`) or set `TSTRIO_DATA_DIR` while developing.
 - macroquad has no "open without focus" option, so the `--screenshot` window takes focus briefly.
 
 ## Difficulty by solution length, and starter deals

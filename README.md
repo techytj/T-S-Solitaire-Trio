@@ -9,18 +9,18 @@ Grab the latest build from the [Releases page](https://github.com/techytj/T-S-So
 | System | File |
 |---|---|
 | Windows 10/11 | `TS-Solitaire-Trio-Setup-….exe` (installer) |
-| Debian / Ubuntu | `aurora-solitaire_…_amd64.deb` |
-| Fedora | `aurora-solitaire-…x86_64.rpm` (signed) |
-| Arch | `aurora-solitaire-…-x86_64.pkg.tar.zst` |
-| Any Linux | `aurora-solitaire-…-linux-x86_64.tar.gz` |
+| Debian / Ubuntu | `tstrio_…_amd64.deb` |
+| Fedora | `tstrio-…x86_64.rpm` (signed) |
+| Arch | `tstrio-…-x86_64.pkg.tar.zst` |
+| Any Linux | `tstrio-…-linux-x86_64.tar.gz` |
 
 Install commands:
 
 ```sh
-sudo apt install ./aurora-solitaire_*.deb          # Debian / Ubuntu
-sudo rpm --import https://raw.githubusercontent.com/techytj/T-S-Solitaire-Trio/main/packaging/rpm/RPM-GPG-KEY-aurora-solitaire
-sudo dnf install ./aurora-solitaire-*.rpm          # Fedora (import the key once first)
-sudo pacman -U ./aurora-solitaire-*.pkg.tar.zst    # Arch
+sudo apt install ./tstrio_*.deb          # Debian / Ubuntu
+sudo rpm --import https://raw.githubusercontent.com/techytj/T-S-Solitaire-Trio/main/packaging/rpm/RPM-GPG-KEY-tstrio
+sudo dnf install ./tstrio-*.rpm          # Fedora (import the key once first)
+sudo pacman -U ./tstrio-*.pkg.tar.zst    # Arch
 ```
 
 The Windows installer isn't code-signed, so SmartScreen may warn you the first time. Click "More info", then "Run anyway".
@@ -43,8 +43,8 @@ The Windows installer isn't code-signed, so SmartScreen may warn you the first t
 You need Rust (stable). On Linux the ALSA runtime library is enough; the build links it even without the development package.
 
 ```sh
-cargo build --release -p aurora-solitaire     # the app: target/release/aurora-solitaire
-cargo test -p aurora-core                     # the rules and solvers
+cargo build --release -p tstrio     # the app: target/release/tstrio
+cargo test -p tstrio-core                     # the rules and solvers
 packaging/build-linux.sh                      # deb, rpm and tar.gz (not yet updated for this folder layout)
 ```
 

@@ -6,8 +6,8 @@ use crate::art::{self, Icon};
 use crate::layout::{self, Loc, SlotIcon, SlotKind};
 use crate::sound::Sfx;
 use crate::ui::*;
-use aurora_core::cards::{rank, Card};
-use aurora_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move};
+use tstrio_core::cards::{rank, Card};
+use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move};
 use macroquad::prelude::*;
 
 /// Saves the window as a PNG (opaque, whatever the framebuffer's alpha says).
@@ -712,7 +712,7 @@ impl App {
                                     self.dirty = true;
                                     self.later(0.1, Event::Finish);
                                 }
-                                // the win card pattern on its own (AURORA_CELEBRATION picks which)
+                                // the win card pattern on its own (TSTRIO_CELEBRATION picks which)
                                 "celebrate" | "celebrate-exit" => self.celebrate(),
                                 "pyramid-mid" => {
                                     // turn three cards, then tap the stock's face-up card to select it
@@ -853,7 +853,7 @@ impl App {
                     let p = self.play.as_ref().unwrap();
                     let after = layout::locate(&p.game, id);
                     let passed = after.is_some_and(|a| a != loc) && p.game.moves() > moves0;
-                    let detail = format!("tapped {} at {:?}: now at {:?}, moves {} -> {}", aurora_core::cards::card_name(id), loc, after, moves0, p.game.moves());
+                    let detail = format!("tapped {} at {:?}: now at {:?}, moves {} -> {}", tstrio_core::cards::card_name(id), loc, after, moves0, p.game.moves());
                     results.push(CheckStep { step: "move", passed, detail });
                     next(self, 3, tries, results);
                 }

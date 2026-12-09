@@ -8,9 +8,9 @@ use crate::layout::{self, CardPos, Geo};
 use crate::sound::Sfx;
 use crate::store::{self, Saved};
 use crate::ui::*;
-use aurora_core::progress::{check_achievements, Achievement, DailyRecord, Date, Finish, Progress};
-use aurora_core::season::{self, ObjKind, Objective};
-use aurora_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move};
+use tstrio_core::progress::{check_achievements, Achievement, DailyRecord, Date, Finish, Progress};
+use tstrio_core::season::{self, ObjKind, Objective};
+use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move};
 use macroquad::audio::{load_sound_from_bytes, play_sound, PlaySoundParams, Sound};
 use macroquad::prelude::*;
 use std::collections::HashMap;
@@ -107,7 +107,7 @@ pub struct Play {
     /// the solver showed moves in this deal: no XP, achievements, crowns or stats
     pub solver_used: bool,
     /// skill feats so far this board (skill awards)
-    pub feats: aurora_core::feats::Feats,
+    pub feats: tstrio_core::feats::Feats,
 }
 
 impl Play {
@@ -159,7 +159,7 @@ pub struct WinInfo {
     /// the game ended because a live challenge goal was reached, not a cleared board
     pub goal: bool,
     /// a daily challenge was played: its day, so the win box returns to that day's calendar
-    pub challenge_day: Option<aurora_core::progress::Date>,
+    pub challenge_day: Option<tstrio_core::progress::Date>,
 }
 
 pub enum Modal {
@@ -370,7 +370,7 @@ impl App {
     pub fn new(script: Option<Script>) -> App {
         // scripted runs (self-test, screenshots) never touch the player's real progress
         let prog = if script.is_some() { Progress::default() } else { store::load() };
-        let no_audio = script.is_some() || std::env::var_os("AURORA_NO_AUDIO").is_some();
+        let no_audio = script.is_some() || std::env::var_os("TSTRIO_NO_AUDIO").is_some();
         let sound_rx = if no_audio {
             None
         } else {
@@ -1331,7 +1331,7 @@ impl App {
             _ => None,
         };
         let challenge_day = match self.play.as_ref().unwrap().obj.as_ref() {
-            Some(o) if matches!(o.kind, ObjKind::Challenge(_)) => aurora_core::progress::Date::parse(&o.date),
+            Some(o) if matches!(o.kind, ObjKind::Challenge(_)) => tstrio_core::progress::Date::parse(&o.date),
             _ => None,
         };
         let unlocked = self.unlock(solved, secs, total, true);
@@ -1406,7 +1406,7 @@ impl App {
             seed as f32 / u32::MAX as f32
         };
         // a different card pattern each win (scripted pictures may ask for one)
-        let forced = self.script.as_ref().and(std::env::var("AURORA_CELEBRATION").ok()).and_then(|v| v.parse::<usize>().ok());
+        let forced = self.script.as_ref().and(std::env::var("TSTRIO_CELEBRATION").ok()).and_then(|v| v.parse::<usize>().ok());
         let pattern = forced.map_or_else(|| celebrate::pick(self.last_celebration, rnd()), |p| p % celebrate::COUNT);
         self.last_celebration = pattern;
         let bottom = h - tool_bar_h(w);
@@ -1591,7 +1591,7 @@ impl App {
                     klondike::To::Tab(t) => ids.extend(st.tableau[t].last().copied()),
                     klondike::To::Found => {
                         if let Some(&c) = ids.first() {
-                            ids.extend(st.foundations[aurora_core::cards::suit(c)].last().copied());
+                            ids.extend(st.foundations[tstrio_core::cards::suit(c)].last().copied());
                         }
                     }
                 }
@@ -1634,7 +1634,7 @@ impl App {
 
     pub fn reset_progress(&mut self) {
         let settings = self.prog.settings.clone();
-        self.prog = Progress { settings, system: aurora_core::progress::SYSTEM, ..Default::default() };
+        self.prog = Progress { settings, system: tstrio_core::progress::SYSTEM, ..Default::default() };
         self.persist();
     }
 
@@ -1699,7 +1699,7 @@ fn same_move(a: Move, b: Move) -> bool {
 #[cfg(test)]
 mod solver_tests {
     use super::*;
-    use aurora_core::{Difficulty, GameKind};
+    use tstrio_core::{Difficulty, GameKind};
 
     /// Play a deal into a dead end, then check the Solver rewinds to a position
     /// it can still win from, and that its golden line really wins from there.

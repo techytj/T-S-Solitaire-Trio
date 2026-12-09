@@ -1,8 +1,8 @@
 //! For each daily deal (Pyramid, TriPeaks) over 61 days: the share of 200
 //! random casual players (any legal match at random, else draw) who win.
-use aurora_core::cards::Mulberry32;
-use aurora_core::season::{challenges_for, event_for};
-use aurora_core::{pyramid, tripeaks, Game};
+use tstrio_core::cards::Mulberry32;
+use tstrio_core::season::{challenges_for, event_for};
+use tstrio_core::{pyramid, tripeaks, Game};
 
 pub fn pyr(st: &pyramid::State, r: &mut Mulberry32) -> bool {
     let mut s = st.clone();

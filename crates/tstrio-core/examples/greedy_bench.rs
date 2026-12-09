@@ -1,5 +1,5 @@
 //! How often a casual player (no planning) wins a raw deal, per game and level.
-use aurora_core::{klondike, pyramid, tripeaks, Difficulty};
+use tstrio_core::{klondike, pyramid, tripeaks, Difficulty};
 fn main() {
     let n = 1000u32;
     for d in [Difficulty::Easy, Difficulty::Medium] {

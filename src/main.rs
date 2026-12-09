@@ -53,7 +53,7 @@ fn window_conf() -> Conf {
         window_resizable: true,
         icon: Some(icon()),
         platform: Platform {
-            linux_wm_class: "aurora-solitaire",
+            linux_wm_class: "tstrio",
             linux_backend: LinuxBackend::X11WithWaylandFallback,
             swap_interval: Some(1),
             ..Default::default()
@@ -64,7 +64,7 @@ fn window_conf() -> Conf {
 
 fn print_help() {
     println!(
-        "T&S Solitaire Trio {}\n\nUsage: aurora-solitaire [options]\n\n  --selftest [file.png]   deal a game, play a move, optionally save a screenshot, then exit\n  --shot <scene> <file>   save a screenshot of a scene (home, klondike, pyramid, tripeaks,\n                          win, settings, stats, achievements, calendar, newgame, stuck)\n  --screenshot <file.png> start normally, draw 120 frames, save a picture, exit
+        "T&S Solitaire Trio {}\n\nUsage: tstrio [options]\n\n  --selftest [file.png]   deal a game, play a move, optionally save a screenshot, then exit\n  --shot <scene> <file>   save a screenshot of a scene (home, klondike, pyramid, tripeaks,\n                          win, settings, stats, achievements, calendar, newgame, stuck)\n  --screenshot <file.png> start normally, draw 120 frames, save a picture, exit
   --self-test <file.json> play a Klondike deal by script and save move/act/hud results
   --size <W>x<H>          start with this window size\n  --version               print the version\n\nProgress is saved in {}",
         env!("CARGO_PKG_VERSION"),
@@ -77,7 +77,7 @@ static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 fn main() {
     if has_arg("--version") {
-        println!("aurora-solitaire {}", env!("CARGO_PKG_VERSION"));
+        println!("tstrio {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     let result = std::panic::catch_unwind(|| macroquad::Window::from_config(window_conf(), run()));
@@ -102,7 +102,7 @@ fn software_gl_fallback() {
     if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("softgl")) {
         return; // already the software copy
     }
-    let soft = dir.join("softgl").join("aurora-solitaire.exe");
+    let soft = dir.join("softgl").join("tstrio.exe");
     if !soft.exists() {
         return;
     }
@@ -116,7 +116,7 @@ fn software_gl_fallback() {
 async fn run() {
     STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
     if has_arg("--version") {
-        println!("aurora-solitaire {}", env!("CARGO_PKG_VERSION"));
+        println!("tstrio {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if has_arg("--help") || has_arg("-h") {

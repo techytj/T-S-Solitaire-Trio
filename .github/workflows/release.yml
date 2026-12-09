@@ -31,9 +31,9 @@ jobs:
       - name: Build tools
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev rpm
       - name: Test the game engine
-        run: cargo test --release -p aurora-core
+        run: cargo test --release -p tstrio-core
       - name: Build
-        run: cargo build --release -p aurora-solitaire
+        run: cargo build --release -p tstrio
       - name: Package (deb, signed rpm, tar.gz)
         env:
           RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
@@ -42,7 +42,7 @@ jobs:
             echo "$RPM_SIGNING_KEY" | gpg --batch --import
             export RPM_SIGN_KEYID="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')"
           fi
-          bash packaging/build-linux.sh target/release/aurora-solitaire release
+          bash packaging/build-linux.sh target/release/tstrio release
           rpm -qpi release/*.rpm | grep -E 'Name|Version|Signature'
       - name: Package for Arch
         run: docker run --rm -v "$PWD:/w" -w /w archlinux:latest bash packaging/arch/build.sh release
@@ -71,7 +71,7 @@ jobs:
           - name: Fedora
             image: fedora:latest
             # the signature is checked only when the package was signed (RPM_SIGNING_KEY set)
-            setup: rpm --import packaging/rpm/RPM-GPG-KEY-aurora-solitaire && if rpm -qpi pkg/*.rpm | grep -q '^Signature *:.*Key ID'; then rpm -K pkg/*.rpm; else echo "package is not signed"; fi && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
+            setup: rpm --import packaging/rpm/RPM-GPG-KEY-tstrio && if rpm -qpi pkg/*.rpm | grep -q '^Signature *:.*Key ID'; then rpm -K pkg/*.rpm; else echo "package is not signed"; fi && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
           - name: Arch Linux
             image: archlinux:latest
             setup: pacman -Syu --noconfirm xorg-server-xvfb mesa && pacman -U --noconfirm pkg/*.pkg.tar.zst
@@ -88,11 +88,11 @@ jobs:
         run: ${{ matrix.setup }}
       - name: Deal a game and play a move
         run: |
-          command -v aurora-solitaire
-          aurora-solitaire --version
+          command -v tstrio
+          tstrio --version
           Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
           sleep 3
-          DISPLAY=:99 timeout 120 aurora-solitaire --selftest /tmp/selftest.png
+          DISPLAY=:99 timeout 120 tstrio --selftest /tmp/selftest.png
           test -s /tmp/selftest.png
       - uses: actions/upload-artifact@v4
         if: always()
@@ -110,7 +110,7 @@ jobs:
         with:
           workspaces: .
       - name: Build
-        run: cargo build --release -p aurora-solitaire
+        run: cargo build --release -p tstrio
       - name: Get Mesa software OpenGL (fallback for PCs without a 3D driver)
         shell: pwsh
         run: |
@@ -133,7 +133,7 @@ jobs:
           $softgl = (Resolve-Path softgl).Path
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
           New-Item -ItemType Directory -Force release | Out-Null
-          $bin = (Resolve-Path target/release/aurora-solitaire.exe).Path
+          $bin = (Resolve-Path target/release/tstrio.exe).Path
           $out = Join-Path (Resolve-Path release).Path "TS-Solitaire-Trio-Setup-$version.exe"
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 "/DVERSION=$version" "/DBIN=$bin" "/DOUT=$out" "/DSOFTGL=$softgl" packaging/windows/installer.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -143,7 +143,7 @@ jobs:
         run: |
           $setup = (Get-ChildItem release/*.exe)[0].FullName
           Start-Process -FilePath $setup -ArgumentList '/S' -Wait
-          $exe = "$env:ProgramFiles\T&S Solitaire Trio\aurora-solitaire.exe"
+          $exe = "$env:ProgramFiles\T&S Solitaire Trio\tstrio.exe"
           if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
           # the runner has no GPU, so this also checks the automatic software OpenGL fallback
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "$PWD\selftest.png" -Wait -PassThru

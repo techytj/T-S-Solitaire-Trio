@@ -2,7 +2,7 @@
 //! One pattern is picked at random per win (never the same one twice in a row).
 //! Pure layout maths, so it is unit-tested below.
 
-use aurora_core::cards::{rank, suit};
+use tstrio_core::cards::{rank, suit};
 use std::f32::consts::{PI, TAU};
 
 pub const NAMES: [&str; 8] = ["Ring", "Spiral", "Heart", "Star", "Suit rows", "Fan", "Flower", "Waterfall"];

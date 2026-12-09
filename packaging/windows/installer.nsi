@@ -1,16 +1,19 @@
 ; T&S Solitaire Trio Windows installer (NSIS).
-; Build: makensis /DVERSION=2.1.1 /DBIN=path\to\aurora-solitaire.exe /DOUT=path\to\setup.exe
+; Build: makensis /DVERSION=2.2.0 /DBIN=path\to\tstrio.exe /DOUT=path\to\setup.exe
 ;        [/DSOFTGL=folder with Mesa's opengl32.dll and libgallium_wgl.dll] installer.nsi
 
 Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "2.1.1"
+  !define VERSION "2.2.0"
 !endif
 !define APPNAME "T&S Solitaire Trio"
-!define EXE "aurora-solitaire.exe"
-!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AuroraSolitaire"
+!define EXE "tstrio.exe"
+!define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\tstrio"
+; installs before 2.2 used a different exe name and uninstall entry: replaced on upgrade
+!define OLD_EXE "aurora-solitaire.exe"
+!define OLD_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AuroraSolitaire"
 
 Name "${APPNAME}" "T&&S Solitaire Trio"
 OutFile "${OUT}"
@@ -55,6 +58,10 @@ Section "Install"
   SetOutPath "$INSTDIR"
   ; close a running copy so the exe can be replaced
   nsExec::Exec 'taskkill /F /IM ${EXE}'
+  nsExec::Exec 'taskkill /F /IM ${OLD_EXE}'
+  Delete "$INSTDIR\${OLD_EXE}"
+  Delete "$INSTDIR\softgl\${OLD_EXE}"
+  DeleteRegKey HKLM "${OLD_UNINST_KEY}"
   File "/oname=${EXE}" "${BIN}"
   File "..\..\LICENSE"
   File "/oname=THIRD_PARTY.md" "..\..\THIRD_PARTY.md"
@@ -99,5 +106,5 @@ Section "Uninstall"
   Delete "$DESKTOP\${APPNAME}.lnk"
   DeleteRegKey HKLM "${UNINST_KEY}"
   DeleteRegKey HKLM "Software\${APPNAME}"
-  ; saved progress in %APPDATA%\Aurora Solitaire (the save folder) is kept on purpose
+  ; saved progress in %APPDATA%\tstrio (the save folder) is kept on purpose
 SectionEnd

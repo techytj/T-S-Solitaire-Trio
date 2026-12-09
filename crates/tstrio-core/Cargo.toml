@@ -1,5 +1,5 @@
 [package]
-name = "aurora-core"
+name = "tstrio-core"
 description = "Rules, solvers, scoring, daily challenges and achievements for T&S Solitaire Trio (no I/O)"
 version.workspace = true
 edition.workspace = true

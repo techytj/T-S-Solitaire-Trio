@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.techytj.AuroraSolitaire</id>
+  <id>io.github.techytj.tstrio</id>
   <name>T&amp;S Solitaire Trio</name>
   <summary>Klondike, Pyramid and TriPeaks solitaire</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <launchable type="desktop-id">aurora-solitaire.desktop</launchable>
+  <launchable type="desktop-id">tstrio.desktop</launchable>
   <description>
     <p>Three classic solitaire games with smooth animations, original card art and synthesised sound.</p>
     <ul>
@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.2.0" date="2026-12-09">
+      <description><p>The program, packages and save folder are now named tstrio; existing saves and installs carry over. Hint and the Solver now follow the Vegas one-pass rule.</p></description>
+    </release>
     <release version="2.0.0" date="2026-12-06">
       <description><p>Renamed to T&amp;S Solitaire Trio. Native Rust app with player levels, daily events, five-tier daily challenges, Restart, and Pyramid Kings that clear themselves.</p></description>
     </release>

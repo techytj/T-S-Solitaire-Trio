@@ -2,8 +2,8 @@
 //! Easy rules, a casual player (no planning ahead) wins the deal while also
 //! meeting the goal's score, streak and peak counts, and in Pyramid and
 //! TriPeaks most random casual players win as well.
-use aurora_core::season::{challenges_for, event_for, Objective};
-use aurora_core::{klondike, pyramid, tripeaks, Difficulty, Game};
+use tstrio_core::season::{challenges_for, event_for, Objective};
+use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game};
 
 #[test]
 fn every_daily_deal_is_relaxed() {

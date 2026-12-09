@@ -1,9 +1,9 @@
 //! Pyramid Kings: any free King (on the pyramid, the waste or the stock's
 //! face-up top card) can be cleared on its own with one tap.
 
-use aurora_core::cards::rank;
-use aurora_core::pyramid::{self, Move, Ref};
-use aurora_core::Difficulty;
+use tstrio_core::cards::rank;
+use tstrio_core::pyramid::{self, Move, Ref};
+use tstrio_core::Difficulty;
 
 fn free_king(st: &pyramid::State) -> Option<Move> {
     pyramid::available_refs(st).into_iter().map(Move::King).find(|m| pyramid::is_legal(st, m))

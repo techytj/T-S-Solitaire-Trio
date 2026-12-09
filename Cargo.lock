@@ -54,27 +54,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aurora-core"
-version = "2.1.1"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "aurora-solitaire"
-version = "2.1.1"
-dependencies = [
- "aurora-core",
- "chrono",
- "macroquad",
- "resvg",
- "serde",
- "serde_json",
- "winresource",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -983,6 +962,27 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
+
+[[package]]
+name = "tstrio"
+version = "2.2.0"
+dependencies = [
+ "chrono",
+ "macroquad",
+ "resvg",
+ "serde",
+ "serde_json",
+ "tstrio-core",
+ "winresource",
+]
+
+[[package]]
+name = "tstrio-core"
+version = "2.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "ttf-parser"

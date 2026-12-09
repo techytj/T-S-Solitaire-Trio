@@ -1,7 +1,7 @@
 //! Where every card sits on the table, for each game. Units are logical pixels
 //! inside the table area (the HUD is above it).
 
-use aurora_core::{klondike, pyramid, tripeaks, Game};
+use tstrio_core::{klondike, pyramid, tripeaks, Game};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CardPos {

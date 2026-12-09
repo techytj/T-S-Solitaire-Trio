@@ -4,9 +4,9 @@
 use crate::app::*;
 use crate::art::{self, Icon};
 use crate::ui::*;
-use aurora_core::progress::{Date, ACHIEVEMENTS};
-use aurora_core::season::{self, Badge, Objective, Tier};
-use aurora_core::{klondike, level_detail, Difficulty, Game, GameKind};
+use tstrio_core::progress::{Date, ACHIEVEMENTS};
+use tstrio_core::season::{self, Badge, Objective, Tier};
+use tstrio_core::{klondike, level_detail, Difficulty, Game, GameKind};
 use macroquad::prelude::*;
 
 /// Menu tile colours per game: frame, title bar top/bottom, level ball light/dark.
@@ -55,7 +55,7 @@ enum Act {
 fn subtitle(g: &Game) -> String {
     let d = g.difficulty().label();
     match g {
-        Game::Klondike(s) => match aurora_core::klondike::max_passes(s) {
+        Game::Klondike(s) => match tstrio_core::klondike::max_passes(s) {
             Some(m) => format!("{d} · Draw {} · {} · pass {} of {m}", s.draw_count, s.scoring.label(), (s.recycles + 1).min(m)),
             None => format!("{d} · Draw {}", s.draw_count),
         },
@@ -1249,7 +1249,7 @@ impl App {
     /// per game plus Challenges, Events and Global, and a card per award with its medallion
     /// (grey until earned), points, progress bar or "Earned" date.
     fn achievements_body(&mut self, r: Rect, tab: &mut usize) {
-        use aurora_core::progress::AwardCat;
+        use tstrio_core::progress::AwardCat;
         let wide = r.w >= 600.0;
         let tabs = ["All", "Klondike", "Pyramid", "TriPeaks", if wide { "Challenges" } else { "Daily" }, "Events", "Global"];
         // summary: awards and points earned

@@ -1,6 +1,6 @@
 //! Times the Klondike "no more moves" check over many played-out Hard deals.
-use aurora_core::klondike::*;
-use aurora_core::Difficulty;
+use tstrio_core::klondike::*;
+use tstrio_core::Difficulty;
 fn main() {
     let (mut worst, mut stuck_n, mut checks) = (0f64, 0, 0);
     for seed in 0..60u32 {

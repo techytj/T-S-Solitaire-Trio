@@ -5,56 +5,56 @@
    "name": "klondike waste to foundation",
    "group": "scoring",
    "value": 10,
-   "source": "crates/aurora-core/src/klondike.rs:199",
+   "source": "crates/tstrio-core/src/klondike.rs:199",
    "unit": "points"
   },
   {
    "name": "klondike waste to tableau",
    "group": "scoring",
    "value": 5,
-   "source": "crates/aurora-core/src/klondike.rs:199",
+   "source": "crates/tstrio-core/src/klondike.rs:199",
    "unit": "points"
   },
   {
    "name": "klondike tableau to foundation",
    "group": "scoring",
    "value": 10,
-   "source": "crates/aurora-core/src/klondike.rs:200",
+   "source": "crates/tstrio-core/src/klondike.rs:200",
    "unit": "points"
   },
   {
    "name": "klondike foundation to tableau",
    "group": "scoring",
    "value": -15,
-   "source": "crates/aurora-core/src/klondike.rs:201",
+   "source": "crates/tstrio-core/src/klondike.rs:201",
    "unit": "points"
   },
   {
    "name": "klondike turn card face up",
    "group": "scoring",
    "value": 5,
-   "source": "crates/aurora-core/src/klondike.rs:209",
+   "source": "crates/tstrio-core/src/klondike.rs:209",
    "unit": "points"
   },
   {
    "name": "klondike recycle penalty draw 1",
    "group": "scoring",
    "value": -100,
-   "source": "crates/aurora-core/src/klondike.rs:169",
+   "source": "crates/tstrio-core/src/klondike.rs:169",
    "unit": "points"
   },
   {
    "name": "klondike recycle penalty draw 3",
    "group": "scoring",
    "value": -20,
-   "source": "crates/aurora-core/src/klondike.rs:169",
+   "source": "crates/tstrio-core/src/klondike.rs:169",
    "unit": "points"
   },
   {
    "name": "klondike score floor",
    "group": "scoring",
    "value": 0,
-   "source": "crates/aurora-core/src/klondike.rs:215",
+   "source": "crates/tstrio-core/src/klondike.rs:215",
    "unit": "points"
   },
   {
@@ -67,45 +67,45 @@
    "name": "pyramid pair total",
    "group": "pyramid",
    "value": 13,
-   "source": "crates/aurora-core/src/pyramid.rs:135"
+   "source": "crates/tstrio-core/src/pyramid.rs:135"
   },
   {
    "name": "pyramid passes easy",
    "group": "pyramid",
    "value": "unlimited",
-   "source": "crates/aurora-core/src/pyramid.rs:9-15"
+   "source": "crates/tstrio-core/src/pyramid.rs:9-15"
   },
   {
    "name": "pyramid passes medium",
    "group": "pyramid",
    "value": 3,
-   "source": "crates/aurora-core/src/pyramid.rs:9-15"
+   "source": "crates/tstrio-core/src/pyramid.rs:9-15"
   },
   {
    "name": "pyramid passes hard",
    "group": "pyramid",
    "value": 2,
-   "source": "crates/aurora-core/src/pyramid.rs:9-15"
+   "source": "crates/tstrio-core/src/pyramid.rs:9-15"
   },
   {
    "name": "pyramid card removed",
    "group": "scoring",
    "value": 10,
-   "source": "crates/aurora-core/src/pyramid.rs:149",
+   "source": "crates/tstrio-core/src/pyramid.rs:149",
    "unit": "points"
   },
   {
    "name": "pyramid waste card removed",
    "group": "scoring",
    "value": 5,
-   "source": "crates/aurora-core/src/pyramid.rs:149",
+   "source": "crates/tstrio-core/src/pyramid.rs:149",
    "unit": "points"
   },
   {
    "name": "pyramid board cleared",
    "group": "scoring",
    "value": 500,
-   "source": "crates/aurora-core/src/pyramid.rs:180",
+   "source": "crates/tstrio-core/src/pyramid.rs:180",
    "unit": "points"
   },
   {
@@ -124,34 +124,34 @@
    "name": "tripeaks king-ace wrap",
    "group": "tripeaks",
    "value": "easy only",
-   "source": "crates/aurora-core/src/tripeaks.rs:8-10"
+   "source": "crates/tstrio-core/src/tripeaks.rs:8-10"
   },
   {
    "name": "tripeaks card points per streak step",
    "group": "scoring",
    "value": 50,
-   "source": "crates/aurora-core/src/tripeaks.rs:144",
+   "source": "crates/tstrio-core/src/tripeaks.rs:144",
    "unit": "points"
   },
   {
    "name": "tripeaks peak bonus",
    "group": "scoring",
    "value": 500,
-   "source": "crates/aurora-core/src/tripeaks.rs:148",
+   "source": "crates/tstrio-core/src/tripeaks.rs:148",
    "unit": "points"
   },
   {
    "name": "tripeaks third peak bonus",
    "group": "scoring",
    "value": 1500,
-   "source": "crates/aurora-core/src/tripeaks.rs:148",
+   "source": "crates/tstrio-core/src/tripeaks.rs:148",
    "unit": "points"
   },
   {
    "name": "tripeaks stock card left on win",
    "group": "scoring",
    "value": 100,
-   "source": "crates/aurora-core/src/tripeaks.rs:151",
+   "source": "crates/tstrio-core/src/tripeaks.rs:151",
    "unit": "points"
   },
   {
@@ -164,7 +164,7 @@
    "name": "tripeaks winnable deals",
    "group": "tripeaks",
    "value": "every level (hard: not solvable within 300 solver nodes)",
-   "source": "crates/aurora-core/src/tripeaks.rs new_game(), HARD_MIN_NODES"
+   "source": "crates/tstrio-core/src/tripeaks.rs new_game(), HARD_MIN_NODES"
   },
   {
    "name": "undo history limit",
@@ -276,101 +276,101 @@
    "name": "event bonus xp",
    "group": "progress",
    "value": 300,
-   "source": "crates/aurora-core/src/season.rs:60",
+   "source": "crates/tstrio-core/src/season.rs:60",
    "unit": "xp"
   },
   {
    "name": "event stage xp",
    "group": "progress",
    "value": "tier xp: 300 easy, 500 medium, 1000 hard, 2000 expert",
-   "source": "crates/aurora-core/src/season.rs event_stage_xp"
+   "source": "crates/tstrio-core/src/season.rs event_stage_xp"
   },
   {
    "name": "event stages per day",
    "group": "modes",
    "value": 3,
-   "source": "crates/aurora-core/src/season.rs:268-296"
+   "source": "crates/tstrio-core/src/season.rs:268-296"
   },
   {
    "name": "achievements",
    "group": "progress",
    "value": 40,
-   "source": "crates/aurora-core/src/progress.rs ACHIEVEMENTS"
+   "source": "crates/tstrio-core/src/progress.rs ACHIEVEMENTS"
   },
   {
    "name": "month badges",
    "group": "progress",
    "value": "bronze 10, silver 20, gold all days",
-   "source": "crates/aurora-core/src/season.rs:317-319"
+   "source": "crates/tstrio-core/src/season.rs:317-319"
   },
   {
    "name": "hint klondike",
    "group": "controls",
    "value": "top-ranked candidate move, else draw",
-   "source": "crates/aurora-core/src/klondike.rs:342-350"
+   "source": "crates/tstrio-core/src/klondike.rs:342-350"
   },
   {
    "name": "klondike deal tries",
    "group": "klondike",
    "value": 30,
-   "source": "crates/aurora-core/src/klondike.rs:94"
+   "source": "crates/tstrio-core/src/klondike.rs:94"
   },
   {
    "name": "pyramid deal tries",
    "group": "pyramid",
    "value": 40,
-   "source": "crates/aurora-core/src/pyramid.rs:94"
+   "source": "crates/tstrio-core/src/pyramid.rs:94"
   },
   {
    "name": "klondike cards per draw",
    "group": "klondike",
    "value": "Draw 1 or Draw 3 (option, default 1)",
-   "source": "crates/aurora-core/src/progress.rs Settings.k_draw"
+   "source": "crates/tstrio-core/src/progress.rs Settings.k_draw"
   },
   {
    "name": "klondike scoring type",
    "group": "klondike",
    "value": "Standard, Las Vegas or Cumulative Vegas (option)",
-   "source": "crates/aurora-core/src/klondike.rs Scoring"
+   "source": "crates/tstrio-core/src/klondike.rs Scoring"
   },
   {
    "name": "klondike vegas ante",
    "group": "scoring",
    "value": -52,
-   "source": "crates/aurora-core/src/klondike.rs VEGAS_ANTE",
+   "source": "crates/tstrio-core/src/klondike.rs VEGAS_ANTE",
    "unit": "dollars"
   },
   {
    "name": "klondike vegas card to foundation",
    "group": "scoring",
    "value": 5,
-   "source": "crates/aurora-core/src/klondike.rs VEGAS_PER_CARD",
+   "source": "crates/tstrio-core/src/klondike.rs VEGAS_PER_CARD",
    "unit": "dollars"
   },
   {
    "name": "klondike vegas foundation to tableau",
    "group": "scoring",
    "value": -5,
-   "source": "crates/aurora-core/src/klondike.rs apply()",
+   "source": "crates/tstrio-core/src/klondike.rs apply()",
    "unit": "dollars"
   },
   {
    "name": "klondike vegas passes draw 1",
    "group": "klondike",
    "value": 1,
-   "source": "crates/aurora-core/src/klondike.rs max_passes()"
+   "source": "crates/tstrio-core/src/klondike.rs max_passes()"
   },
   {
    "name": "klondike vegas passes draw 3",
    "group": "klondike",
    "value": 3,
-   "source": "crates/aurora-core/src/klondike.rs max_passes()"
+   "source": "crates/tstrio-core/src/klondike.rs max_passes()"
   },
   {
    "name": "klondike stock passes standard",
    "group": "klondike",
    "value": "unlimited",
-   "source": "crates/aurora-core/src/klondike.rs is_legal()"
+   "source": "crates/tstrio-core/src/klondike.rs is_legal()"
   },
   {
    "name": "klondike vegas time bonus",
@@ -406,55 +406,55 @@
    "name": "klondike level easy",
    "group": "klondike",
    "value": "winnable deals",
-   "source": "crates/aurora-core/src/klondike.rs level_detail()"
+   "source": "crates/tstrio-core/src/klondike.rs level_detail()"
   },
   {
    "name": "klondike level medium",
    "group": "klondike",
    "value": "winnable deals, no Aces face up at the start",
-   "source": "crates/aurora-core/src/klondike.rs new_game_with()"
+   "source": "crates/tstrio-core/src/klondike.rs new_game_with()"
   },
   {
    "name": "klondike level hard",
    "group": "klondike",
    "value": "winnable deals the solver cannot crack within 1,500 positions",
-   "source": "crates/aurora-core/src/klondike.rs new_game_with(), HARD_MIN_NODES"
+   "source": "crates/tstrio-core/src/klondike.rs new_game_with(), HARD_MIN_NODES"
   },
   {
    "name": "klondike no more moves",
    "group": "klondike",
    "value": "shown when no play sequence can turn a card or reach a foundation (search 3,000 positions); offers Undo, Restart, Home, New game",
-   "source": "crates/aurora-core/src/klondike.rs is_stuck(); src/screens.rs Modal::Stuck"
+   "source": "crates/tstrio-core/src/klondike.rs is_stuck(); src/screens.rs Modal::Stuck"
   },
   {
    "name": "per-game level",
    "group": "progress",
    "value": "each game has its own XP and level; the player level is the best game level",
-   "source": "crates/aurora-core/src/season.rs game_level()"
+   "source": "crates/tstrio-core/src/season.rs game_level()"
   },
   {
    "name": "daily challenges per day",
    "group": "modes",
    "value": 3,
-   "source": "crates/aurora-core/src/season.rs CHALLENGES_PER_DAY"
+   "source": "crates/tstrio-core/src/season.rs CHALLENGES_PER_DAY"
   },
   {
    "name": "daily challenge tier",
    "group": "modes",
    "value": "one per game, tier picked at random from the date (Easy..Expert), at most one Expert a day (then the other two are Easy), at most two Medium; every daily deal uses Easy rules and must be won by a casual no-planning playout",
-   "source": "crates/aurora-core/src/season.rs challenges_for()"
+   "source": "crates/tstrio-core/src/season.rs challenges_for()"
   },
   {
    "name": "challenge tier xp",
    "group": "progress",
    "value": "100,150,250,400,600",
-   "source": "crates/aurora-core/src/season.rs:90-92"
+   "source": "crates/tstrio-core/src/season.rs:90-92"
   },
   {
    "name": "difficulty move bands",
    "group": "deals",
    "value": "Klondike D1 Easy<=124, Med 120-133, Hard>=128; D3 <=112, 108-122, >=117; Pyramid <=48, 46-54, >=44; TriPeaks <=48, 47-50, >=50 solution moves",
-   "source": "crates/aurora-core/src/*.rs move_band()"
+   "source": "crates/tstrio-core/src/*.rs move_band()"
   },
   {
    "name": "starter deals",
@@ -466,32 +466,32 @@
    "name": "skill achievement: pyramid stock run",
    "group": "progress",
    "value": "3 cards removed in a row from stock/waste only",
-   "source": "crates/aurora-core/src/feats.rs"
+   "source": "crates/tstrio-core/src/feats.rs"
   },
   {
    "name": "xp needed per level",
    "group": "progress",
    "value": "APK table: 150,800,1200,1600,1800,2000,2200,2400,2600,2650,2700 ... 5100,5250 (40 steps), then 5250",
-   "source": "crates/aurora-core/src/season.rs LEVEL_XP"
+   "source": "crates/tstrio-core/src/season.rs LEVEL_XP"
   },
   {
    "name": "challenge xp",
    "group": "progress",
    "value": "300,500,1000,2000,3000",
-   "source": "crates/aurora-core/src/season.rs Tier::xp",
+   "source": "crates/tstrio-core/src/season.rs Tier::xp",
    "unit": "xp"
   },
   {
    "name": "level titles",
    "group": "progress",
    "value": "every 5 levels, Beginner ... Legend; Grandmaster 1-9 from 100; Bronze/Silver/Gold/Diamond at 200/300/400/500",
-   "source": "crates/aurora-core/src/season.rs level_title"
+   "source": "crates/tstrio-core/src/season.rs level_title"
   },
   {
    "name": "achievement points total",
    "group": "progress",
    "value": 1070,
-   "source": "crates/aurora-core/src/progress.rs ACHIEVEMENTS"
+   "source": "crates/tstrio-core/src/progress.rs ACHIEVEMENTS"
   },
   {
    "name": "progress reset",
@@ -503,39 +503,39 @@
    "name": "level-based daily difficulty",
    "group": "progress",
    "value": "bands by game level 1-4/5-14/15-29/30+; challenge cap Medium/Hard/Expert/Expert, Expert band floor Medium; event stage shift -1/0/0/+1; deal rules Easy, Easy, Medium on Hard+, Medium/Hard on Expert",
-   "source": "crates/aurora-core/src/season.rs challenge_tier, event_tier, deal_rules"
+   "source": "crates/tstrio-core/src/season.rs challenge_tier, event_tier, deal_rules"
   },
   {
    "name": "win xp klondike",
    "group": "progress",
    "value": "easy..grandmaster 300,500,700,1000,2000,3000; draw 3 min 500; random 0",
-   "source": "crates/aurora-core/src/season.rs win_xp",
+   "source": "crates/tstrio-core/src/season.rs win_xp",
    "unit": "xp"
   },
   {
    "name": "win xp pyramid/tripeaks",
    "group": "progress",
    "value": "1 board 150..1600; 2 boards 400..4000; 3 boards 700..6000; random 0",
-   "source": "crates/aurora-core/src/season.rs win_xp",
+   "source": "crates/tstrio-core/src/season.rs win_xp",
    "unit": "xp"
   },
   {
    "name": "difficulty choices",
    "group": "modes",
    "value": "Easy, Medium, Hard, Expert, Master, Grandmaster, Random; Draw 3 starts at Medium; boards 1-3 for Pyramid/TriPeaks",
-   "source": "crates/aurora-core/src/cards.rs Difficulty"
+   "source": "crates/tstrio-core/src/cards.rs Difficulty"
   },
   {
    "name": "tough tier solver positions",
    "group": "modes",
    "value": "expert 4000 (budget 60000), master 10000 (150000), grandmaster 25000 (150000)",
-   "source": "crates/aurora-core/src/cards.rs Difficulty::tough"
+   "source": "crates/tstrio-core/src/cards.rs Difficulty::tough"
   },
   {
    "name": "daily challenge types",
    "group": "modes",
    "value": "Solve/Board, Score, Card, Combo; Timed and Moves versions; multi-board Board challenges",
-   "source": "crates/aurora-core/src/season.rs templates"
+   "source": "crates/tstrio-core/src/season.rs templates"
   }
  ]
 }

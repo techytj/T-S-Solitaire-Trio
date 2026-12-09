@@ -1,9 +1,9 @@
 //! Prints deals, solver results and daily challenges in a neutral text form.
 //! `tests/parity.mjs` prints the same from the browser engine; the outputs must match.
 
-use aurora_core::cards::*;
-use aurora_core::progress::{daily_for, Date};
-use aurora_core::*;
+use tstrio_core::cards::*;
+use tstrio_core::progress::{daily_for, Date};
+use tstrio_core::*;
 
 fn mv(m: &Move) -> String {
     match m {

@@ -1,6 +1,6 @@
 //! Solution-length spread of proven deals per game and level (for the
 //! move-count difficulty bands).
-use aurora_core::{klondike, Difficulty, Game, GameKind};
+use tstrio_core::{klondike, Difficulty, Game, GameKind};
 fn main() {
     for kind in GameKind::ALL {
         for d in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {
@@ -8,8 +8,8 @@ fn main() {
             let mut v: Vec<usize> = (0..150u32).filter_map(|s| {
                 let g = match kind {
                     GameKind::Klondike => Game::Klondike(klondike::deal(s * 7919 + 3, d)),
-                    GameKind::Pyramid => Game::Pyramid(aurora_core::pyramid::deal(s * 7919 + 3, d)),
-                    GameKind::Tripeaks => Game::Tripeaks(aurora_core::tripeaks::deal(s * 7919 + 3, d)),
+                    GameKind::Pyramid => Game::Pyramid(tstrio_core::pyramid::deal(s * 7919 + 3, d)),
+                    GameKind::Tripeaks => Game::Tripeaks(tstrio_core::tripeaks::deal(s * 7919 + 3, d)),
                 };
                 g.solve(30_000).map(|l| l.len())
             }).collect();

@@ -1,7 +1,7 @@
 //! Deals many hands of every game, level and Klondike option set, checks each
 //! one is proven winnable, and times it. Run with --release.
-use aurora_core::klondike::{Options, Scoring};
-use aurora_core::{Difficulty, Game, GameKind};
+use tstrio_core::klondike::{Options, Scoring};
+use tstrio_core::{Difficulty, Game, GameKind};
 use std::time::Instant;
 
 fn main() {

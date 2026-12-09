@@ -1,7 +1,7 @@
 //! Original vector card art (faces, court cards, backs, felts, icons) as SVG,
 //! rasterised with resvg at the exact pixel size the cards are drawn at.
 
-use aurora_core::cards::{is_red, rank, suit, Card, RANK_LABEL};
+use tstrio_core::cards::{is_red, rank, suit, Card, RANK_LABEL};
 use macroquad::prelude::*;
 use resvg::{tiny_skia, usvg};
 use std::sync::{Arc, OnceLock};
@@ -29,7 +29,7 @@ pub const BACKS: [Back; 5] = [
     Back { key: "midnight", name: "Midnight", base: ["#14254f", "#070d24"], accent: "#d6b25a" },
     Back { key: "crimson", name: "Crimson", base: ["#a0182e", "#4d0612"], accent: "#ffd9a0" },
     Back { key: "emerald", name: "Emerald", base: ["#11704a", "#04301e"], accent: "#c9f2d8" },
-    Back { key: "aurora", name: "Aurora", base: ["#4b2c91", "#0f5d7a"], accent: "#a5f3ff" },
+    Back { key: "trio", name: "Trio", base: ["#4b2c91", "#0f5d7a"], accent: "#a5f3ff" },
     Back { key: "ember", name: "Ember", base: ["#c2571a", "#5a1a08"], accent: "#ffe2a8" },
 ];
 
@@ -200,7 +200,7 @@ pub fn back_svg(key: &str) -> String {
         "midnight" => format!(r#"<pattern id="bp" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M12 0 24 12 12 24 0 12z" fill="none" stroke="{a}" stroke-opacity=".55" stroke-width="1.2"/><circle cx="12" cy="12" r="2" fill="{a}" fill-opacity=".6"/></pattern>"#),
         "crimson" => format!(r#"<pattern id="bp" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M0 0 18 18M18 0 0 18" stroke="{a}" stroke-opacity=".35" stroke-width="1.4"/></pattern>"#),
         "emerald" => format!(r#"<pattern id="bp" width="30" height="16" patternUnits="userSpaceOnUse"><path d="M0 16a15 15 0 0 1 30 0M7 16a8 8 0 0 1 16 0" fill="none" stroke="{a}" stroke-opacity=".45" stroke-width="1.3"/></pattern>"#),
-        "aurora" => format!(r#"<pattern id="bp" width="40" height="14" patternUnits="userSpaceOnUse"><path d="M0 7q10-7 20 0t20 0" fill="none" stroke="{a}" stroke-opacity=".45" stroke-width="1.4"/></pattern>"#),
+        "trio" => format!(r#"<pattern id="bp" width="40" height="14" patternUnits="userSpaceOnUse"><path d="M0 7q10-7 20 0t20 0" fill="none" stroke="{a}" stroke-opacity=".45" stroke-width="1.4"/></pattern>"#),
         _ => format!(r#"<pattern id="bp" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="7" fill="none" stroke="{a}" stroke-opacity=".4" stroke-width="1.3"/><circle cx="0" cy="0" r="3" fill="{a}" fill-opacity=".35"/><circle cx="22" cy="22" r="3" fill="{a}" fill-opacity=".35"/></pattern>"#),
     };
     // a small rosette for each corner of the frame
@@ -598,7 +598,7 @@ mod icon_export {
     #[ignore]
     fn export_icons() {
         let dir = std::env::var("ICON_OUT").expect("ICON_OUT");
-        std::fs::write(format!("{dir}/aurora-solitaire.svg"), super::logo_svg()).unwrap();
+        std::fs::write(format!("{dir}/tstrio.svg"), super::logo_svg()).unwrap();
         for s in [16u32, 32, 48, 64, 128, 256, 512] {
             std::fs::write(format!("{dir}/{s}.rgba"), super::rasterize(&super::logo_svg(), s, s)).unwrap();
         }

@@ -10,8 +10,8 @@ pacman -Sy --noconfirm --needed base-devel >/dev/null
 id builder >/dev/null 2>&1 || useradd -m builder
 work="$(mktemp -d)"
 sed "s/^pkgver=.*/pkgver=$version/" "$here/PKGBUILD" > "$work/PKGBUILD"
-cp "$dist/aurora-solitaire-${version}-linux-x86_64.tar.gz" "$work/"
+cp "$dist/tstrio-${version}-linux-x86_64.tar.gz" "$work/"
 chown -R builder "$work"
 su builder -c "cd '$work' && PKGEXT=.pkg.tar.zst makepkg --nodeps --noconfirm"
-cp "$work"/aurora-solitaire-"$version"-*.pkg.tar.zst "$dist/"
+cp "$work"/tstrio-"$version"-*.pkg.tar.zst "$dist/"
 ls -la "$dist"
