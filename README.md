@@ -26,7 +26,12 @@ sudo pacman -U ./tstrio-*.pkg.tar.zst    # Arch
 
 The Windows installer isn't code-signed, so SmartScreen may warn you the first time. Click "More info", then "Run anyway".
 
-The Mac app isn't notarized by Apple, so macOS blocks it the first time you open it: right-click the app and choose **Open**, or go to **System Settings > Privacy & Security** and click **Open Anyway**. After that it opens normally.
+The Mac app isn't notarized by Apple, so the first time you open it macOS says it
+can't verify the app and offers only **Done** or **Move to Trash**. Click **Done**,
+then go to **System Settings > Privacy & Security**, scroll down to the line saying
+T&S Solitaire Trio was blocked, click **Open Anyway** and confirm with your password or
+Touch ID. You only need to do this once; after that it opens normally. (Drag it
+into Applications first rather than running it from the disk image.)
 
 ## What's in it
 

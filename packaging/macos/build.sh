@@ -2,8 +2,8 @@
 # Build the Mac release on a Mac: a Universal app (Apple Silicon + Intel) in a .dmg.
 #   release/TS-Solitaire-Trio-<version>-macOS.dmg
 # Needs Xcode's command-line tools and rustup. The app is ad-hoc signed only (no
-# Apple Developer ID), so the first launch needs right-click > Open, or
-# System Settings > Privacy & Security > Open Anyway.
+# Apple Developer ID), so the first launch needs System Settings > Privacy & Security >
+# Open Anyway (right-click > Open stopped working in macOS 15).
 # The release workflow runs this on GitHub's macOS runner.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
