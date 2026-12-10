@@ -64,6 +64,12 @@ fn dirs() -> (PathBuf, Option<PathBuf>) {
             return (PathBuf::from(&a).join("tstrio"), Some(PathBuf::from(&a).join("Aurora Solitaire")));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(h) = std::env::var("HOME") {
+            return (PathBuf::from(h).join("Library/Application Support/tstrio"), None);
+        }
+    }
     if let Ok(x) = std::env::var("XDG_DATA_HOME") {
         if !x.is_empty() {
             return (PathBuf::from(&x).join("tstrio"), Some(PathBuf::from(&x).join("aurora-solitaire")));

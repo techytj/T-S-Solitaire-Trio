@@ -328,7 +328,7 @@ impl App {
             act = Some(a);
         }
         y += 128.0;
-        self.ui.text_c(&format!("T&S Solitaire Trio {} · Esc for menu · F11 for full screen", env!("CARGO_PKG_VERSION")), w / 2.0, y, 12.0, Weight::Regular, Color::new(1.0, 1.0, 1.0, 0.35));
+        self.ui.text_c(&format!("T&S Solitaire Trio {} · Esc for menu · {} for full screen", env!("CARGO_PKG_VERSION"), if cfg!(target_os = "macos") { "Ctrl+Cmd+F" } else { "F11" }), w / 2.0, y, 12.0, Weight::Regular, Color::new(1.0, 1.0, 1.0, 0.35));
         y += 40.0;
 
         let content = y + self.scroll;

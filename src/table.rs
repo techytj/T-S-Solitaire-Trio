@@ -81,7 +81,12 @@ impl App {
             return; // the intro takes the first key itself
         }
         let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl) || is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper);
-        if is_key_pressed(KeyCode::F11) {
+        // F11; on a Mac (where F11 shows the desktop) the usual Ctrl+Cmd+F
+        let mac_fs = cfg!(target_os = "macos")
+            && (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
+            && (is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper))
+            && is_key_pressed(KeyCode::F);
+        if is_key_pressed(KeyCode::F11) || mac_fs {
             self.fullscreen = !self.fullscreen;
             set_fullscreen(self.fullscreen);
         }

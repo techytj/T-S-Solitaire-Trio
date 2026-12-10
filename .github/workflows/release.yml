@@ -1,6 +1,6 @@
 name: Build installers
 
-# Builds the Rust app for Linux and Windows, packages it, installs each
+# Builds the Rust app for Linux, Windows and Mac, packages it, installs each
 # package on a clean Debian, Ubuntu, Fedora and Arch system and plays a move
 # there, then attaches everything to the release.
 on:
@@ -161,10 +161,39 @@ jobs:
           path: release/*.exe
           if-no-files-found: error
 
+  mac:
+    # GitHub's Apple Silicon runners often never start (capacity), so this uses
+    # the Intel one; it still builds a Universal app for both chips
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the app and disk image
+        run: bash packaging/macos/build.sh
+      - name: Deal a game and play a move
+        # best effort: the runner has no GPU, so a failure here doesn't stop the release
+        continue-on-error: true
+        run: |
+          "target/mac/T&S Solitaire Trio.app/Contents/MacOS/tstrio" --selftest "$PWD/selftest.png"
+          test -s selftest.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-mac
+          path: selftest.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-mac
+          path: release/*.dmg
+          if-no-files-found: error
+
   attach:
-    needs: [linux, test-linux, windows]
+    needs: [linux, test-linux, windows, mac]
     runs-on: ubuntu-latest
-    if: github.event_name == 'release' || inputs.tag != ''
+    # attach even if the Mac build fails, so the other systems aren't held up
+    if: ${{ always() && (github.event_name == 'release' || inputs.tag != '') && needs.linux.result == 'success' && needs.test-linux.result == 'success' && needs.windows.result == 'success' }}
     steps:
       - uses: actions/download-artifact@v4
         with:

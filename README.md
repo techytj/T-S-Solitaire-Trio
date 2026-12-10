@@ -1,6 +1,6 @@
 # T&S Solitaire Trio
 
-Klondike, Pyramid and TriPeaks solitaire for the desktop, written in Rust. It has three difficulty levels, a daily event, three daily challenges (one per game) from Easy to Expert, player levels, 42 achievements, smooth card animations and synthesized table sounds. It runs on Windows, Debian/Ubuntu, Fedora and Arch.
+Klondike, Pyramid and TriPeaks solitaire for the desktop, written in Rust. It has three difficulty levels, a daily event, three daily challenges (one per game) from Easy to Expert, player levels, 42 achievements, smooth card animations and synthesized table sounds. It runs on Windows, Mac, Debian/Ubuntu, Fedora and Arch.
 
 ## Download
 
@@ -9,6 +9,7 @@ Grab the latest build from the [Releases page](https://github.com/techytj/T-S-So
 | System | File |
 |---|---|
 | Windows 10/11 | `TS-Solitaire-Trio-Setup-….exe` (installer) |
+| Mac (macOS 11+, Apple Silicon or Intel) | `TS-Solitaire-Trio-…-macOS.dmg` (open it and drag the app onto Applications) |
 | Debian / Ubuntu | `tstrio_…_amd64.deb` |
 | Fedora | `tstrio-…x86_64.rpm` (signed) |
 | Arch | `tstrio-…-x86_64.pkg.tar.zst` |
@@ -24,6 +25,8 @@ sudo pacman -U ./tstrio-*.pkg.tar.zst    # Arch
 ```
 
 The Windows installer isn't code-signed, so SmartScreen may warn you the first time. Click "More info", then "Run anyway".
+
+The Mac app isn't notarized by Apple, so macOS blocks it the first time you open it: right-click the app and choose **Open**, or go to **System Settings > Privacy & Security** and click **Open Anyway**. After that it opens normally.
 
 ## What's in it
 
