@@ -54,6 +54,7 @@ jobs:
             release/*.rpm
             release/*.pkg.tar.zst
             release/*.tar.gz
+            release/*.AppImage
           if-no-files-found: error
 
   test-linux:
@@ -72,6 +73,10 @@ jobs:
             image: fedora:latest
             # the signature is checked only when the package was signed (RPM_SIGNING_KEY set)
             setup: rpm --import packaging/rpm/RPM-GPG-KEY-tstrio && if rpm -qpi pkg/*.rpm | grep -q '^Signature *:.*Key ID'; then rpm -K pkg/*.rpm; else echo "package is not signed"; fi && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
+          - name: Ubuntu 24.04 (AppImage)
+            image: ubuntu:24.04
+            # runs the AppImage itself, extracted (containers have no FUSE)
+            setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb libgl1-mesa-dri libgl1 libx11-6 libxi6 libxkbcommon0 libasound2t64 && chmod +x pkg/*.AppImage && printf '#!/bin/sh\nAPPIMAGE_EXTRACT_AND_RUN=1 exec %s "$@"\n' "$(readlink -f pkg/*.AppImage)" > /usr/local/bin/tstrio && chmod +x /usr/local/bin/tstrio
           - name: Arch Linux
             image: archlinux:latest
             setup: pacman -Syu --noconfirm xorg-server-xvfb mesa && pacman -U --noconfirm pkg/*.pkg.tar.zst
@@ -97,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: selftest-${{ matrix.image == 'ubuntu:24.04' && 'ubuntu' || matrix.image == 'debian:12' && 'debian' || matrix.image == 'fedora:latest' && 'fedora' || 'arch' }}
+          name: selftest-${{ contains(matrix.name, 'AppImage') && 'appimage' || matrix.image == 'ubuntu:24.04' && 'ubuntu' || matrix.image == 'debian:12' && 'debian' || matrix.image == 'fedora:latest' && 'fedora' || 'arch' }}
           path: /tmp/selftest.png
           if-no-files-found: ignore
 

@@ -3,6 +3,7 @@
 #   tstrio_<v>_amd64.deb        Debian / Ubuntu
 #   tstrio-<v>-1.x86_64.rpm     Fedora (signed when RPM_SIGN_KEYID is set)
 #   tstrio-<v>-linux-x86_64.tar.gz
+#   tstrio-<v>-x86_64.AppImage  any Linux, nothing to install
 # The Arch package is built by packaging/arch/build.sh inside an Arch container.
 #
 # Usage: packaging/build-linux.sh [path/to/tstrio] [out-dir]
@@ -78,5 +79,18 @@ cp "$rpm" "$out/"
 
 # ---- portable tarball (also the input for the Arch package) ----
 tar -C "$stage" -czf "$out/tstrio-${version}-linux-x86_64.tar.gz" usr
+
+# ---- AppImage (appimagetool runs extracted, so FUSE isn't needed to build it) ----
+app="$work/AppDir"
+cp -a "$stage" "$app"
+cp "$here/linux/tstrio.desktop" "$app/tstrio.desktop"
+cp "$native/assets/icons/256x256.png" "$app/tstrio.png"
+ln -sf tstrio.png "$app/.DirIcon"
+printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/tstrio" "$@"\n' > "$app/AppRun"
+chmod +x "$app/AppRun"
+tool="$work/appimagetool"
+curl -sSfL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+chmod +x "$tool"
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$tool" --no-appstream "$app" "$out/tstrio-${version}-x86_64.AppImage" >/dev/null
 
 ls -la "$out"

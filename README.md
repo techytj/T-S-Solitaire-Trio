@@ -13,7 +13,7 @@ Grab the latest build from the [Releases page](https://github.com/techytj/T-S-So
 | Debian / Ubuntu | `tstrio_…_amd64.deb` |
 | Fedora | `tstrio-…x86_64.rpm` (signed) |
 | Arch | `tstrio-…-x86_64.pkg.tar.zst` |
-| Any Linux | `tstrio-…-linux-x86_64.tar.gz` |
+| Any Linux | `tstrio-…-x86_64.AppImage` (nothing to install) or `tstrio-…-linux-x86_64.tar.gz` |
 
 Install commands:
 
@@ -22,6 +22,7 @@ sudo apt install ./tstrio_*.deb          # Debian / Ubuntu
 sudo rpm --import https://raw.githubusercontent.com/techytj/T-S-Solitaire-Trio/main/packaging/rpm/RPM-GPG-KEY-tstrio
 sudo dnf install ./tstrio-*.rpm          # Fedora (import the key once first)
 sudo pacman -U ./tstrio-*.pkg.tar.zst    # Arch
+chmod +x tstrio-*.AppImage && ./tstrio-*.AppImage   # any Linux
 ```
 
 The Windows installer isn't code-signed, so SmartScreen may warn you the first time. Click "More info", then "Run anyway".
