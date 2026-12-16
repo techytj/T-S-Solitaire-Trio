@@ -9,6 +9,8 @@ mod art;
 mod celebrate;
 mod intro;
 mod layout;
+mod perf;
+mod update;
 mod screens;
 mod sound;
 mod store;
@@ -55,7 +57,8 @@ fn window_conf() -> Conf {
         platform: Platform {
             linux_wm_class: "tstrio",
             linux_backend: LinuxBackend::X11WithWaylandFallback,
-            swap_interval: Some(1),
+            // (--bench: no vsync, so frame times show the real headroom)
+            swap_interval: Some(if perf::bench_secs().is_some() { 0 } else { 1 }),
             ..Default::default()
         },
         ..Default::default()
@@ -76,6 +79,12 @@ fn print_help() {
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // --update [check|install]: the updater without a window (testing)
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--update") {
+        let install = args.get(i + 1).is_some_and(|a| a == "install");
+        std::process::exit(update::headless(install));
+    }
     if has_arg("--version") {
         println!("tstrio {}", env!("CARGO_PKG_VERSION"));
         return;
@@ -123,7 +132,10 @@ async fn run() {
         print_help();
         return;
     }
-    let script = if let Some(out) = arg_value("--screenshot") {
+    let bench_secs = perf::bench_secs();
+    let script = if bench_secs.is_some() {
+        Some(Script::Bench)
+    } else if let Some(out) = arg_value("--screenshot") {
         Some(Script::Screenshot { out, frames: 0 })
     } else if let Some(out) = arg_value("--self-test") {
         Some(Script::Check { out, step: 0, t: 0.0, tries: 0, results: vec![] })
@@ -141,8 +153,42 @@ async fn run() {
     let mut app = App::new(script);
     // save the game in progress before the window closes
     prevent_quit();
+    let mut bench = bench_secs.map(perf::Bench::new);
+    let mut bench_part = usize::MAX;
+    let mut meter = perf::FpsMeter::new();
     loop {
+        meter.tick(get_frame_time());
+        if perf::toggle_pressed() {
+            app.prog.settings.show_fps = !app.prog.settings.show_fps;
+            app.persist();
+        }
+        if let Some(b) = bench.as_mut() {
+            b.begin();
+            // a quarter each: the home screen, Klondike, Pyramid, TriPeaks
+            let part = (((b.elapsed() / b.secs) * 4.0) as usize).min(3);
+            if part != bench_part {
+                bench_part = part;
+                b.scene(["home", "klondike", "pyramid", "tripeaks"][part]);
+                app.intro = None;
+                if part > 0 {
+                    let k = [tstrio_core::GameKind::Klondike, tstrio_core::GameKind::Pyramid, tstrio_core::GameKind::Tripeaks][part - 1];
+                    app.new_game(k, tstrio_core::Difficulty::Easy, None);
+                }
+            }
+        }
+        // installed: close so the new version can start
+        if app.updater.poll() == update::Phase::Restarting {
+            app.quit = true;
+        }
         app.frame().await;
+        if app.prog.settings.show_fps {
+            app.draw_fps(&meter.label());
+        }
+        if let Some(b) = bench.as_mut() {
+            if b.end() {
+                break;
+            }
+        }
         if app.quit || is_quit_requested() {
             break;
         }

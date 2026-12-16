@@ -673,6 +673,19 @@ impl App {
                                 "today" => self.scroll = 1.0e6,
                                 "intro" => self.intro = Some(crate::intro::Intro::new(now, true)),
                                 "settings" => self.open_modal(Modal::Settings { confirm_reset: false }),
+                                "settings-updates" => {
+                                    self.open_modal(Modal::Settings { confirm_reset: false });
+                                    self.modal_scroll = 1.0e6;
+                                    // TSTRIO_UPDATE_PREVIEW=found|downloading|failed: the section in that state
+                                    use crate::update::Phase;
+                                    let v = "2.5.0".to_string();
+                                    match std::env::var("TSTRIO_UPDATE_PREVIEW").as_deref() {
+                                        Ok("found") => self.updater.preview(Phase::Found { version: v, notes: vec!["Settings > Updates".into(), "Smoother frames".into()], size: Some(9_400_000) }),
+                                        Ok("downloading") => self.updater.preview(Phase::Downloading { version: v, got: 5_200_000, total: 9_400_000 }),
+                                        Ok("failed") => self.updater.preview(Phase::Failed { msg: "Couldn't reach GitHub. Check your internet connection and try again.".into() }),
+                                        _ => {}
+                                    }
+                                }
                                 "settings-klondike" => {
                                     self.open_modal(Modal::Settings { confirm_reset: false });
                                     self.modal_scroll = 300.0;
@@ -801,6 +814,7 @@ impl App {
                 }
             }
             Script::Check { out, step, t, tries, results } => self.run_check(out, step, t, tries, results),
+            Script::Bench => self.script = Some(Script::Bench),
         }
     }
 

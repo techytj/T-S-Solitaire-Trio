@@ -267,6 +267,8 @@ pub struct Particle {
 
 #[derive(Clone, Debug)]
 pub enum Script {
+    /// `--bench [seconds]`: the home screen and each game with vsync off, timed.
+    Bench,
     SelfTest { out: Option<String>, step: u32, t: f64 },
     Shot { scene: String, out: String, step: u32, t: f64 },
     /// `--screenshot <png>`: start normally, draw about 120 frames, save, exit.
@@ -338,6 +340,10 @@ pub struct App {
     /// "golden" path: its first move is the one highlighted)
     pub solver_line: Vec<Move>,
     pub fullscreen: bool,
+    /// a new card set being rasterised on a worker thread: (size, compact, back, result)
+    pub cards_job: Option<(u32, bool, String, std::sync::mpsc::Receiver<art::CardPixels>)>,
+    /// Settings > Updates: checks GitHub only when the player asks
+    pub updater: crate::update::Updater,
     pub selected_level: HashMap<GameKind, Difficulty>,
     /// the Klondike game-type list in the New game box is open
     pub mode_menu: bool,
@@ -432,6 +438,8 @@ impl App {
             solver_req: None,
             solver_line: vec![],
             fullscreen: false,
+            cards_job: None,
+            updater: crate::update::Updater::new(),
             selected_level,
             mode_menu: false,
             draft: None,
@@ -894,8 +902,30 @@ impl App {
             self.want_px = px;
             self.want_since = self.now;
         }
-        if first || self.now - self.want_since > 0.18 || self.script.is_some() {
+        let scripted = self.script.is_some() && !matches!(self.script, Some(Script::Bench));
+        if first || scripted {
             self.cards = Some(CardSet::build(px, compact, &back));
+            return;
+        }
+        // a finished job for this size: swap it in
+        if let Some((jp, jc, jb, rx)) = &self.cards_job {
+            if (*jp, *jc, jb.as_str()) == (px, compact, back.as_str()) {
+                if let Ok(p) = rx.try_recv() {
+                    self.cards = Some(CardSet::upload(p));
+                    self.cards_job = None;
+                }
+                return;
+            }
+        }
+        // otherwise start one (the old cards stay on screen, scaled, until it's ready;
+        // making a set takes long enough on the main thread to be a visible hitch)
+        if self.now - self.want_since > 0.18 || matches!(self.script, Some(Script::Bench)) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let b = back.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(CardSet::raster(px, compact, &b));
+            });
+            self.cards_job = Some((px, compact, back, rx));
         }
     }
 

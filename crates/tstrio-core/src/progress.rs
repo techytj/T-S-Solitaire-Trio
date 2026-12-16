@@ -89,6 +89,8 @@ pub struct Settings {
     pub k_right: bool,
     /// Klondike: the solver shows the next move all the time.
     pub k_solver: bool,
+    /// the frame-rate counter (Settings, or Ctrl+Shift+F)
+    pub show_fps: bool,
 }
 
 impl Default for Settings {
@@ -106,6 +108,7 @@ impl Default for Settings {
             k_compact: false,
             k_right: false,
             k_solver: false,
+            show_fps: false,
             difficulty: GameKind::ALL.iter().map(|&g| (g, Difficulty::Easy)).collect(),
             boards: BTreeMap::new(),
         }

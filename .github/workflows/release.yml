@@ -200,6 +200,7 @@ jobs:
     # attach even if the Mac build fails, so the other systems aren't held up
     if: ${{ always() && (github.event_name == 'release' || inputs.tag != '') && needs.linux.result == 'success' && needs.test-linux.result == 'success' && needs.windows.result == 'success' }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: installers-*
@@ -212,3 +213,5 @@ jobs:
         run: |
           ls -la out
           gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
+          # the checksum list the in-game updater checks every download against
+          GH_REPO="$GITHUB_REPOSITORY" bash packaging/checksums.sh "$TAG"

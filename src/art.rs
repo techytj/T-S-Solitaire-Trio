@@ -456,10 +456,26 @@ pub struct CardSet {
     pub shadow: Texture2D,
 }
 
+/// A card set's pictures as plain pixels: made on any thread, uploaded on the main one.
+pub struct CardPixels {
+    px_w: u32,
+    px_h: u32,
+    compact: bool,
+    back_key: String,
+    faces: Vec<Vec<u8>>,
+    back: Vec<u8>,
+    shadow: (u32, u32, Vec<u8>),
+}
+
 impl CardSet {
     pub fn build(px_w: u32, compact: bool, back_key: &str) -> CardSet {
+        CardSet::upload(CardSet::raster(px_w, compact, back_key))
+    }
+
+    /// Rasterise the 52 faces (in parallel), the back and the shadow. No GPU work,
+    /// so it can run on a worker thread while the old set stays on screen.
+    pub fn raster(px_w: u32, compact: bool, back_key: &str) -> CardPixels {
         let px_h = (px_w as f32 * 1.4).round() as u32;
-        // Rasterise the 52 faces in parallel; upload on this thread.
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let mut pixels: Vec<Vec<u8>> = vec![vec![]; 52];
         std::thread::scope(|sc| {
@@ -475,23 +491,33 @@ impl CardSet {
                 });
             }
         });
-        let faces = pixels
-            .iter()
-            .map(|px| {
-                let t = Texture2D::from_rgba8(px_w as u16, px_h as u16, px);
-                t.set_filter(FilterMode::Linear);
-                t
-            })
-            .collect();
         let sw = (px_w as f32 * 330.0 / 250.0).round() as u32;
         let sh = (px_h as f32 * 430.0 / 350.0).round() as u32;
-        CardSet {
+        CardPixels {
             px_w,
+            px_h,
             compact,
             back_key: back_key.to_string(),
-            faces,
-            back: texture(&back_svg(back_key), px_w, px_h),
-            shadow: texture(&shadow_svg(), sw, sh),
+            faces: pixels,
+            back: rasterize(&back_svg(back_key), px_w, px_h),
+            shadow: (sw, sh, rasterize(&shadow_svg(), sw, sh)),
+        }
+    }
+
+    /// Turn rasterised pixels into textures (main thread).
+    pub fn upload(p: CardPixels) -> CardSet {
+        let tex = |w: u32, h: u32, px: &[u8]| {
+            let t = Texture2D::from_rgba8(w.max(1) as u16, h.max(1) as u16, px);
+            t.set_filter(FilterMode::Linear);
+            t
+        };
+        CardSet {
+            px_w: p.px_w,
+            compact: p.compact,
+            faces: p.faces.iter().map(|f| tex(p.px_w, p.px_h, f)).collect(),
+            back: tex(p.px_w, p.px_h, &p.back),
+            shadow: tex(p.shadow.0, p.shadow.1, &p.shadow.2),
+            back_key: p.back_key,
         }
     }
 }

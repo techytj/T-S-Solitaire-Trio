@@ -1030,7 +1030,7 @@ impl App {
     }
 
     fn settings_body(&mut self, r: Rect, confirm: &mut bool, act: &mut Option<Act>) {
-        let content_h = 600.0 + 396.0;
+        let content_h = 600.0 + 396.0 + self.updates_height(r.w);
         self.scroll_area(r, content_h);
         self.ui.clip(Some(r));
         let mut y = r.y - self.modal_scroll;
@@ -1162,6 +1162,15 @@ impl App {
             }
         }
         y += 90.0;
+        let fps = self.prog.settings.show_fps;
+        let key = if cfg!(target_os = "macos") { "Cmd+Shift+F" } else { "Ctrl+Shift+F" };
+        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Show frame rate", &format!("Frames per second in the corner ({key})"), fps) {
+            self.prog.settings.show_fps = !fps;
+            changed = true;
+        }
+        y += 72.0;
+        y = self.updates_section(x, y, w);
+        y += 28.0;
         let label = if *confirm { "Click again to erase all progress" } else { "Reset all progress" };
         let lw = self.ui.measure(label, 14.0, Weight::Medium) + 40.0;
         if self.ui.button(Rect::new(x, y, lw, 40.0), label, None, Style::Glass) {
@@ -1616,4 +1625,110 @@ fn weekday_name(d: u32) -> &'static str {
 /// Vegas money: "$25", "-$52".
 pub fn fmt_money(v: i64) -> String {
     if v < 0 { format!("-${}", fmt_num(-v)) } else { format!("${}", fmt_num(v)) }
+}
+
+// ---------- Settings > Updates ----------
+
+fn mb(b: u64) -> String {
+    format!("{:.1} MB", b as f64 / 1_048_576.0)
+}
+
+impl App {
+    /// The lines of text the updates section shows under its heading, for the phase
+    /// it's in: (text, size, weight, colour).
+    fn updates_lines(&self, w: f32) -> Vec<(String, f32, Weight, Color)> {
+        use crate::update::Phase;
+        let warn = Color::new(1.0, 0.62, 0.55, 1.0);
+        let mut out: Vec<(String, f32, Weight, Color)> = vec![];
+        let para = |out: &mut Vec<(String, f32, Weight, Color)>, t: &str, size: f32, wt: Weight, c: Color| {
+            for l in self.ui.wrap(t, w, size, wt) {
+                out.push((l, size, wt, c));
+            }
+        };
+        match self.updater.phase() {
+            Phase::Idle => para(&mut out, "Checks GitHub for a newer version. Nothing is sent but the request itself.", 13.0, Weight::Regular, MUTED),
+            Phase::Checking => para(&mut out, "Checking for updates…", 14.0, Weight::Medium, TEXT),
+            Phase::Latest => para(&mut out, "You have the newest version.", 14.0, Weight::Medium, TEXT),
+            Phase::Found { version, notes, .. } => {
+                para(&mut out, &format!("Version {version} is ready"), 15.0, Weight::Semi, GILT2);
+                for n in notes.iter().take(4) {
+                    para(&mut out, &format!("•  {n}"), 13.0, Weight::Regular, TEXT);
+                }
+                para(&mut out, self.updater.kind.how(), 12.0, Weight::Regular, MUTED);
+            }
+            Phase::Downloading { version, .. } => para(&mut out, &format!("Downloading version {version}…"), 14.0, Weight::Medium, TEXT),
+            Phase::Installing { version, note } => para(&mut out, &format!("Installing version {version}: {note}"), 14.0, Weight::Medium, TEXT),
+            Phase::Restarting => para(&mut out, "Restarting…", 14.0, Weight::Medium, TEXT),
+            Phase::Failed { msg } => para(&mut out, &msg, 13.0, Weight::Medium, warn),
+        }
+        out
+    }
+
+    /// How tall the updates section is (so the Settings list scrolls far enough).
+    pub fn updates_height(&self, w: f32) -> f32 {
+        let bar = if matches!(self.updater.phase(), crate::update::Phase::Downloading { .. }) { 40.0 } else { 0.0 };
+        24.0 + 26.0 + self.updates_lines(w).iter().map(|l| l.1 + 8.0).sum::<f32>() + bar + 64.0
+    }
+
+    /// Settings > Updates, drawn from `y`; returns the y below it.
+    fn updates_section(&mut self, x: f32, mut y: f32, w: f32) -> f32 {
+        use crate::update::Phase;
+        self.ui.text("Updates", x, y, 15.0, Weight::Semi, GILT2);
+        y += 24.0;
+        let have = format!("You have version {}", crate::update::CURRENT);
+        self.ui.text(&have, x, y, 14.0, Weight::Medium, TEXT);
+        y += 26.0;
+        for (l, size, wt, c) in self.updates_lines(w) {
+            self.ui.text(&l, x, y, size, wt, c);
+            y += size + 8.0;
+        }
+        let phase = self.updater.phase();
+        if let Phase::Downloading { got, total, .. } = phase {
+            let f = if total > 0 { (got as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
+            self.ui.rrect(x, y + 6.0, w, 8.0, 4.0, Color::new(1.0, 1.0, 1.0, 0.14));
+            self.ui.rrect_grad(x, y + 6.0, (w * f).max(8.0), 8.0, 4.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
+            let t = if total > 0 { format!("{:.0}%  ·  {} of {}", f * 100.0, mb(got), mb(total)) } else { mb(got) };
+            self.ui.text(&t, x, y + 18.0, 12.0, Weight::Regular, MUTED);
+            y += 40.0;
+        }
+        // the buttons: (label, action, gold = the main choice)
+        let mut row: Vec<(String, u8, bool)> = vec![];
+        match &phase {
+            Phase::Idle | Phase::Latest => row.push(("Check for updates".into(), 1, true)),
+            Phase::Checking | Phase::Installing { .. } | Phase::Restarting => {}
+            Phase::Found { size, .. } => {
+                if self.updater.kind.can_install() && size.is_some() {
+                    row.push((format!("Update now  ·  {}", mb(size.unwrap_or(0))), 2, true));
+                }
+                row.push(("Download page".into(), 3, !self.updater.kind.can_install() || size.is_none()));
+            }
+            Phase::Downloading { .. } => row.push(("Cancel".into(), 4, false)),
+            Phase::Failed { .. } => {
+                row.push(("Try again".into(), 1, true));
+                row.push(("Download page".into(), 3, false));
+            }
+        }
+        y += 8.0;
+        let mut bx = x;
+        for (label, act, gold) in row {
+            let bw = self.ui.measure(&label, 14.0, Weight::Medium) + 44.0;
+            if self.ui.button(Rect::new(bx, y, bw, 40.0), &label, None, if gold { Style::Gold } else { Style::Glass }) {
+                match act {
+                    1 => self.updater.check(),
+                    2 => self.updater.install(),
+                    3 => crate::update::open_page(&crate::update::release_page()),
+                    _ => self.updater.cancel(),
+                }
+            }
+            bx += bw + 12.0;
+        }
+        y + 56.0
+    }
+
+    /// The frame-rate counter, top left.
+    pub fn draw_fps(&self, label: &str) {
+        let tw = self.ui.measure(label, 12.0, Weight::Medium);
+        self.ui.rrect(10.0, 10.0, tw + 20.0, 26.0, 8.0, Color::new(0.02, 0.04, 0.11, 0.82));
+        self.ui.text(label, 20.0, 15.0, 12.0, Weight::Medium, TEXT);
+    }
 }

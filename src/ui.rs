@@ -54,6 +54,20 @@ pub struct Ui {
     pub sounds_clicked: bool,
 }
 
+/// The size a text is rendered at, and the scale it's drawn with, for a wanted size
+/// (as in Horizon Breaker). The font makes a fresh set of letter images for every
+/// size it's asked for, which takes a while: text that grows, shrinks or follows the
+/// window size would make new ones every frame (a stutter). Sizes come from a fixed
+/// ladder instead, the step at or just above the wanted size scaled down to it.
+pub fn fq(size: u16) -> (u16, f32) {
+    const LADDER: [u16; 39] = [6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 30, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96, 108, 120, 136, 152, 176, 200, 232, 272, 320];
+    let size = size.max(1);
+    match LADDER.iter().find(|&&q| q >= size) {
+        Some(&q) => (q, size as f32 / q as f32),
+        None => (size, 1.0),
+    }
+}
+
 pub fn rgba(hex: &str, a: f32) -> Color {
     let h = hex.trim_start_matches('#');
     let p = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0) as f32 / 255.0;
@@ -241,14 +255,14 @@ impl Ui {
 
     pub fn measure(&self, s: &str, size: f32, w: Weight) -> f32 {
         let px = (size * self.u).round().max(1.0) as u16;
-        measure_text(s, Some(self.font(w)), px, 1.0).width / self.u
+        measure_text(s, Some(self.font(w)), fq(px).0, fq(px).1).width / self.u
     }
 
     /// Draws text with its top-left at (x, y) (y is the top of the line box).
     pub fn text(&self, s: &str, x: f32, y: f32, size: f32, w: Weight, c: Color) {
         let px = (size * self.u).round().max(1.0) as u16;
         // baseline ~ 0.8 of the font size below the top for Readex Pro
-        draw_text_ex(s, (x * self.u).round(), ((y + size * 0.86) * self.u).round(), TextParams { font: Some(self.font(w)), font_size: px, font_scale: 1.0, color: c, ..Default::default() });
+        draw_text_ex(s, (x * self.u).round(), ((y + size * 0.86) * self.u).round(), TextParams { font: Some(self.font(w)), font_size: fq(px).0, font_scale: fq(px).1, color: c, ..Default::default() });
     }
     pub fn text_c(&self, s: &str, cx: f32, y: f32, size: f32, w: Weight, c: Color) {
         let tw = self.measure(s, size, w);
