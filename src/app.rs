@@ -14,7 +14,7 @@ use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind, Move}
 use macroquad::audio::{load_sound_from_bytes, play_sound, PlaySoundParams, Sound};
 use macroquad::prelude::*;
 use std::collections::HashMap;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::Receiver;
 
 /// Win celebration timing (seconds): cards fly into the pattern one after another,
 /// hold it, then sweep off the screen.
@@ -78,6 +78,12 @@ pub struct CardView {
 pub struct Play {
     pub game: Game,
     pub history: Vec<Game>,
+    /// the moves between them: `moves[i]` leads on from `history[i]`
+    pub moves: Vec<Move>,
+    /// the start of the history is missing (a save from before moves were kept)
+    pub gap: bool,
+    /// the Solver's plan for this deal
+    pub guide: crate::guide::Guide,
     pub started: bool,
     pub finished: bool,
     pub won: bool,
@@ -93,8 +99,13 @@ pub struct Play {
     pub boards: u8,
     pub sel: Option<(u8, pyramid::Ref)>,
     pub auto: bool,
+    /// auto-complete would win from here (None = not worked out since the last move)
+    pub can_finish: Option<bool>,
+    pub finish_told: bool,
     pub hint_ids: Vec<u8>,
     pub hint_stock: bool,
+    /// the empty place the hinted card goes to
+    pub hint_slot: Option<layout::SlotKind>,
     pub hint_t: f64,
     /// the highlight is the solver's standing suggestion (no fade-out)
     pub hint_hold: bool,
@@ -104,13 +115,50 @@ pub struct Play {
     /// Rising-tone counter for pairs (Pyramid) and foundation moves (Klondike);
     /// back to the lowest note whenever a card is drawn from the deck.
     pub sound_run: u8,
-    /// the solver showed moves in this deal: no XP, achievements, crowns or stats
+    /// the Solver showed moves in this deal: the win counts, but earns no feats or mode wins
     pub solver_used: bool,
+    /// hints asked for on this board
+    pub hints: u32,
     /// skill feats so far this board (skill awards)
     pub feats: tstrio_core::feats::Feats,
 }
 
 impl Play {
+    /// A board as dealt (`initial`), standing at `game`.
+    pub fn new(game: Game, initial: Game) -> Play {
+        Play {
+            game,
+            history: vec![],
+            moves: vec![],
+            gap: false,
+            guide: Default::default(),
+            started: false,
+            finished: false,
+            won: false,
+            elapsed_base: 0.0,
+            run_from: None,
+            obj: None,
+            initial,
+            round: 1,
+            carry: 0,
+            boards: 1,
+            sel: None,
+            auto: false,
+            can_finish: None,
+            finish_told: false,
+            hint_ids: vec![],
+            hint_stock: false,
+            hint_slot: None,
+            hint_t: -10.0,
+            hint_hold: false,
+            shake: None,
+            stuck_told: false,
+            sound_run: 0,
+            solver_used: false,
+            hints: 0,
+            feats: Default::default(),
+        }
+    }
     pub fn elapsed(&self, now: f64) -> f64 {
         self.elapsed_base + self.run_from.map_or(0.0, |t| now - t)
     }
@@ -126,6 +174,13 @@ impl Play {
     }
     pub fn kind(&self) -> GameKind {
         self.game.kind()
+    }
+    pub fn clear_hint(&mut self) {
+        self.hint_ids.clear();
+        self.can_finish = None;
+        self.hint_stock = false;
+        self.hint_slot = None;
+        self.hint_hold = false;
     }
     /// Score shown to the player: this board plus earlier rounds.
     pub fn total(&self) -> i32 {
@@ -169,8 +224,14 @@ pub enum Modal {
     Calendar { y: i32, m: u32, sel: Date },
     Win(WinInfo),
     Stuck,
+    /// the Solver found this position lost: go back, or play on?
+    Rescue,
     /// level picker for a new deal of this game
     NewGame(GameKind),
+    /// who is playing? `erase`: asking whether to erase this player
+    Players { erase: Option<usize> },
+    /// typing a player's name
+    Naming { slot: usize },
     /// the main menu (home) or the More menu (in a game)
     Menu { in_game: bool },
     /// a game is in progress: ask before ending it for a new one
@@ -214,23 +275,6 @@ pub enum Event {
     CelebrateExit,
 }
 
-/// What the Solver's background search found.
-pub struct SolverAnswer {
-    /// a winning line (or one best-looking move when none was found)
-    pub line: Vec<Move>,
-    /// moves to take back first: the current position can no longer be won,
-    /// so the Solver rewinds to the latest one that can
-    pub rewind: usize,
-    /// no kept position can be won (e.g. the game was resumed after closing the
-    /// app, which drops the undo history): restart the deal and win from there
-    pub from_start: bool,
-}
-
-/// Furthest back the Solver looks for a winnable position, and its search
-/// budget per position while doing so.
-const SOLVER_REWIND_LIMIT: usize = 80;
-const SOLVER_REWIND_BUDGET: u32 = 15_000;
-
 pub struct Pending {
     pub rx: Receiver<(Game, bool)>,
     pub obj: Option<Objective>,
@@ -263,6 +307,8 @@ pub struct Particle {
     pub h: f32,
     pub color: Color,
     pub t0: f64,
+    /// gold sparks (fade away by this time) instead of confetti
+    pub until: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -288,6 +334,12 @@ pub struct CheckStep {
 pub struct App {
     pub ui: Ui,
     pub prog: Progress,
+    /// which player's progress this is (0-2)
+    pub slot: usize,
+    /// the Players box: everyone's progress, read when it opens
+    pub others: [Option<Progress>; store::PLAYERS],
+    /// the name being typed
+    pub naming: String,
     pub home: bool,
     pub modal: Option<Modal>,
     pub play: Option<Play>,
@@ -311,7 +363,13 @@ pub struct App {
     pub confetti: Vec<Particle>,
     pub drag: Option<Drag>,
     pub scroll: f32,
+    /// home: the card in front, where the row of cards is now, and a finger moving it
+    pub lobby_sel: usize,
+    pub lobby_pos: f32,
+    pub lobby_drag: bool,
     pub modal_scroll: f32,
+    /// how tall the Settings list came out when last drawn (it varies with width)
+    pub settings_h: f32,
     pub modal_press: u64,
     /// when the current dialog opened (slide-in of the side menu)
     pub modal_t: f64,
@@ -330,18 +388,9 @@ pub struct App {
     pub script: Option<Script>,
     /// what the HUD drew this frame ("SCORE 0", "TIME 0:03", ...), for the self-test
     pub hud_seen: Vec<String>,
-    /// Klondike solver: bumped whenever the position changes
-    pub solver_gen: u64,
-    /// the position the solver last answered for
-    pub solver_done: u64,
-    /// a solver run in flight: (position, answer)
-    pub solver_req: Option<(u64, Receiver<SolverAnswer>)>,
-    /// the Solver's planned winning line from the current position (the
-    /// "golden" path: its first move is the one highlighted)
-    pub solver_line: Vec<Move>,
     pub fullscreen: bool,
-    /// a new card set being rasterised on a worker thread: (size, compact, back, result)
-    pub cards_job: Option<(u32, bool, String, std::sync::mpsc::Receiver<art::CardPixels>)>,
+    /// a new card set being rasterised on a worker thread: (size, face, back, result)
+    pub cards_job: Option<(u32, art::Face, String, std::sync::mpsc::Receiver<art::CardPixels>)>,
     /// Settings > Updates: checks GitHub only when the player asks
     pub updater: crate::update::Updater,
     pub selected_level: HashMap<GameKind, Difficulty>,
@@ -355,17 +404,42 @@ pub struct App {
 
 pub fn today() -> Date {
     use chrono::Datelike;
-    let d = chrono::Local::now().date_naive();
+    let d = crate::web::local(crate::web::unix_secs() as i64).unwrap_or_default().date();
     Date { y: d.year(), m: d.month(), d: d.day() }
 }
 
+// Web: building the effects takes seconds with no thread to do it on, so the web
+// build ships them ready-made in sfx/ and fetches them in the background.
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static WEB_SOUNDS: std::cell::RefCell<Vec<(Sfx, Sound)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(target_arch = "wasm32")]
+fn web_sounds_or<T>(_native: impl FnOnce() -> Option<T>) -> Option<T> {
+    macroquad::experimental::coroutines::start_coroutine(async {
+        for fx in Sfx::all() {
+            let ext = if crate::sound::web_wav(fx) { "wav" } else { "mp3" };
+            if let Ok(snd) = macroquad::audio::load_sound(&format!("sfx/{}.{ext}", crate::sound::file_stem(fx))).await {
+                WEB_SOUNDS.with(|w| w.borrow_mut().push((fx, snd)));
+            }
+        }
+    });
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn web_sounds_or<T>(native: impl FnOnce() -> Option<T>) -> Option<T> {
+    native()
+}
+
 fn unix_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    crate::web::unix_secs() as u64
 }
 
 fn random_seed() -> u32 {
-    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let mut x = (n as u64) ^ ((n >> 64) as u64) ^ (std::process::id() as u64).rotate_left(32);
+    let n = (crate::web::unix_secs() * 1e9) as u128;
+    let mut x = (n as u64) ^ ((n >> 64) as u64) ^ crate::web::entropy().rotate_left(32);
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
     x ^= x >> 33;
@@ -375,16 +449,13 @@ fn random_seed() -> u32 {
 impl App {
     pub fn new(script: Option<Script>) -> App {
         // scripted runs (self-test, screenshots) never touch the player's real progress
-        let prog = if script.is_some() { Progress::default() } else { store::load() };
+        let slot = if script.is_some() { 0 } else { store::last_player() };
+        let prog = if script.is_some() { Progress::default() } else { store::load(slot) };
         let no_audio = script.is_some() || std::env::var_os("TSTRIO_NO_AUDIO").is_some();
         let sound_rx = if no_audio {
             None
         } else {
-            let (tx, rx) = channel();
-            std::thread::spawn(move || {
-                let _ = tx.send(crate::sound::render_all());
-            });
-            Some(rx)
+            web_sounds_or(|| crate::web::job(crate::sound::render_all))
         };
         let logo = art::texture(&art::logo_lockup_svg(), 1160, 370);
         let logo_icon = art::texture(&art::logo_svg(), 192, 192);
@@ -395,6 +466,9 @@ impl App {
         App {
             ui: Ui::new(),
             prog,
+            slot,
+            others: Default::default(),
+            naming: String::new(),
             home: true,
             modal: None,
             play: None,
@@ -417,7 +491,11 @@ impl App {
             confetti: vec![],
             drag: None,
             scroll: 0.0,
+            lobby_sel: 0,
+            lobby_pos: 0.0,
+            lobby_drag: false,
             modal_scroll: 0.0,
+            settings_h: 1.0e7, // not drawn yet: no limit
             modal_press: 0,
             modal_t: 0.0,
             now: 0.0,
@@ -433,10 +511,6 @@ impl App {
             exit_code: 0,
             script,
             hud_seen: vec![],
-            solver_gen: 1,
-            solver_done: 0,
-            solver_req: None,
-            solver_line: vec![],
             fullscreen: false,
             cards_job: None,
             updater: crate::update::Updater::new(),
@@ -449,6 +523,10 @@ impl App {
     // ---------- sound, events, toasts ----------
 
     pub async fn load_sounds(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        for (k, snd) in WEB_SOUNDS.with(|w| std::mem::take(&mut *w.borrow_mut())) {
+            self.sounds.insert(k, snd);
+        }
         let Some(rx) = &self.sound_rx else { return };
         if let Ok(map) = rx.try_recv() {
             self.sound_rx = None;
@@ -464,6 +542,13 @@ impl App {
         if !self.prog.settings.sound {
             return;
         }
+        // a different take each time
+        let take = (self.now * 977.0) as u64 as u8;
+        let fx = match fx {
+            Sfx::Flip(_) => Sfx::Flip(take),
+            Sfx::Place(_) => Sfx::Place(take),
+            f => f,
+        };
         if let Some(s) = self.sounds.get(&fx.norm()) {
             play_sound(s, PlaySoundParams { looped: false, volume: self.prog.settings.volume.clamp(0.0, 1.0) });
         }
@@ -483,7 +568,7 @@ impl App {
     pub fn persist(&mut self) {
         let Some(is_obj) = self.play.as_ref().map(|p| p.obj.is_some()) else {
             if self.script.is_none() {
-                store::save(&self.prog);
+                store::save(self.slot, &self.prog);
             }
             return;
         };
@@ -493,10 +578,13 @@ impl App {
             daily: p.obj.as_ref().map(|o| o.id()),
             started: p.started,
             initial: Some(p.initial.clone()),
+            moves: if p.gap { String::new() } else { tstrio_core::record::write(&p.moves) },
+            deal_v: store::DEAL_V,
             round: p.round,
             carry: p.carry,
             boards: p.boards,
             solver_used: p.solver_used,
+            hints: p.hints,
             feats: p.feats.clone(),
         });
         // free play and daily goals each keep their own game in progress
@@ -506,7 +594,7 @@ impl App {
             store::set_saved(&mut self.prog, saved.as_ref());
         }
         if self.script.is_none() {
-            store::save(&self.prog);
+            store::save(self.slot, &self.prog);
         }
     }
 
@@ -547,7 +635,9 @@ impl App {
             match e {
                 Event::Finish => self.finish(true),
                 Event::Stuck => {
-                    if self.modal.is_none() && self.play.as_ref().is_some_and(|p| !p.finished && p.game.is_stuck()) {
+                    // (with the Solver on, it asks about going back itself)
+                    let asks = self.solver_on() && self.play.as_ref().is_some_and(|p| !p.guide.quiet);
+                    if self.modal.is_none() && !asks && self.play.as_ref().is_some_and(|p| !p.finished && p.game.is_stuck()) {
                         self.sfx(Sfx::Lose);
                         self.open_modal(Modal::Stuck);
                     }
@@ -659,11 +749,11 @@ impl App {
         // (only on Easy, so a harder choice is never swapped for an easier deal)
         let starter = !winnable && difficulty == Difficulty::Easy && self.prog.stats(kind).played < SUPER_EASY_GAMES;
         let kopts = self.k_options();
-        let (tx, rx) = channel();
+        let target = obj.as_ref().map(|o| o.target);
         // the solvers recurse deeply, so deal on a thread with a roomy stack
-        let spawned = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
-            let mut g = if winnable {
-                Game::new_winnable(kind, seed, difficulty)
+        let spawned = crate::web::job(move || {
+            let mut g = if let Some(t) = target {
+                Game::new_for_goal(kind, seed, difficulty, &t)
             } else if starter {
                 Game::new_starter(kind, seed, kopts)
             } else {
@@ -676,11 +766,9 @@ impl App {
                 g = Game::new_with(kind, random_seed(), difficulty, kopts);
                 tries += 1;
             }
-            let _ = tx.send(g);
+            g
         });
-        if spawned.is_err() {
-            return;
-        }
+        let Some(rx) = spawned else { return };
         self.sfx(Sfx::Shuffle);
         self.pending = Some(Pending { rx, obj, round, carry, boards, solver_used, t0: self.now });
     }
@@ -771,55 +859,38 @@ impl App {
             }
         }
         let obj = sv.daily.as_ref().and_then(|k| self.prog.objective(k));
-        if let Some(o) = obj.clone() {
+        if let Some(o) = obj.clone().filter(|_| sv.deal_v < store::DEAL_V) {
             // a daily deal saved before daily deals were made relaxed: deal the new one
             let first = sv.initial.as_ref().unwrap_or(&sv.game);
-            let (fresh, _) = Game::new_winnable(o.game, o.seed, o.difficulty);
+            let (fresh, _) = Game::new_for_goal(o.game, o.seed, o.difficulty, &o.target);
             if fresh.seed() != first.seed() || fresh.difficulty() != first.difficulty() {
                 store::set_saved_obj(&mut self.prog, None);
                 self.start_objective(o);
-                self.toast(Icon::Recycle, "Fresh deal", "Daily deals are now relaxed and always winnable.", false, true);
+                self.toast(Icon::Recycle, "Fresh deal", "Every daily deal is now proven to reach its goal.", false, true);
                 return;
             }
         }
+        // play the saved moves again, so Undo and the Solver reach all the way back
+        let past = sv.initial.as_ref().and_then(|first| tstrio_core::record::replay(first, &sv.moves, &sv.game));
         self.set_game(sv.game, obj, sv.elapsed, sv.started, false, vec![], sv.initial, sv.round.max(1), sv.carry);
         let p = self.play.as_mut().unwrap();
+        match past {
+            Some((history, moves)) => (p.history, p.moves) = (history, moves),
+            None => p.gap = !tstrio_core::record::same(&p.initial, &p.game),
+        }
         p.solver_used = sv.solver_used;
+        p.hints = sv.hints;
         p.feats = sv.feats;
         p.boards = sv.boards.clamp(1, 3);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn set_game(&mut self, game: Game, obj: Option<Objective>, elapsed: f64, started: bool, fresh: bool, history: Vec<Game>, initial: Option<Game>, round: u32, carry: i32) {
-        self.solver_gen += 1;
-        self.solver_line.clear();
         let now = self.now;
         let initial = initial.unwrap_or_else(|| game.clone());
-        let mut p = Play {
-            game,
-            history,
-            started,
-            finished: false,
-            won: false,
-            elapsed_base: elapsed,
-            run_from: None,
-            obj,
-            initial,
-            round: round.max(1),
-            carry,
-            boards: 1,
-            sel: None,
-            auto: false,
-            hint_ids: vec![],
-            hint_stock: false,
-            hint_t: -10.0,
-            hint_hold: false,
-            shake: None,
-            stuck_told: false,
-            sound_run: 0,
-            solver_used: false,
-            feats: Default::default(),
-        };
+        let mut p = Play::new(game, initial);
+        (p.history, p.started, p.elapsed_base, p.obj) = (history, started, elapsed, obj);
+        (p.round, p.carry) = (round.max(1), carry);
         if started {
             p.start_timer(now);
         }
@@ -852,6 +923,11 @@ impl App {
         self.persist();
         self.home = true;
         self.scroll = 0.0;
+        if let Some(p) = &self.play {
+            // the game just played lies in front
+            self.lobby_sel = crate::screens::kind_index(p.kind());
+            self.lobby_pos = self.lobby_sel as f32;
+        }
         self.drag = None;
         self.close_modal();
     }
@@ -871,8 +947,9 @@ impl App {
         }
         self.table_y = hh;
         let s = &self.prog.settings;
-        let g = layout::geometry(&p.game, w, h - hh - tool_bar_h(w), s.k_compact, s.k_right);
-        if g.compact != self.geo.compact || g.mirror != self.geo.mirror || (g.w - self.geo.w).abs() > 0.01 || (g.height - self.geo.height).abs() > 0.01 || (g.width - self.geo.width).abs() > 0.01 {
+        let foot = if matches!(p.game, Game::Klondike(_)) { 0.0 } else { 12.0 };
+        let g = layout::geometry(&p.game, w, h - hh - tool_bar_h(w) - foot, s.k_compact, s.k_right, s.easy_read);
+        if g.compact != self.geo.compact || g.easy != self.geo.easy || g.mirror != self.geo.mirror || (g.w - self.geo.w).abs() > 0.01 || (g.height - self.geo.height).abs() > 0.01 || (g.width - self.geo.width).abs() > 0.01 {
             self.dirty = true;
         }
         self.geo = g;
@@ -881,22 +958,23 @@ impl App {
     /// (Re)rasterises the card faces when the on-screen card size changes.
     pub fn ensure_cards(&mut self) {
         let card_w = if self.play.is_some() && !self.home { self.geo.w } else { 96.0 };
-        let px = (card_w * self.ui.u).round().max(16.0) as u32;
-        let compact = card_w < 66.0;
+        let px = (card_w * self.ui.u).round().clamp(16.0, 300.0) as u32;
+        let face = if self.prog.settings.easy_read {
+            art::Face::Easy
+        } else if card_w < 66.0 {
+            art::Face::Small
+        } else {
+            art::Face::Classic
+        };
         let back = self.prog.settings.back.clone();
         let needs = match &self.cards {
             None => true,
-            Some(c) => c.px_w != px || c.compact != compact || c.back_key != back,
+            Some(c) => c.px_w != px || c.face != face || c.back_key != back,
         };
         if !needs {
             return;
         }
         let first = self.cards.is_none();
-        if let Some(c) = self.cards.as_mut().filter(|c| c.px_w == px && c.compact == compact) {
-            c.back = art::texture(&art::back_svg(&back), px, (px as f32 * 1.4).round() as u32);
-            c.back_key = back;
-            return;
-        }
         // wait until a window resize settles before re-rasterising
         if px != self.want_px {
             self.want_px = px;
@@ -904,12 +982,12 @@ impl App {
         }
         let scripted = self.script.is_some() && !matches!(self.script, Some(Script::Bench));
         if first || scripted {
-            self.cards = Some(CardSet::build(px, compact, &back));
+            self.cards = Some(CardSet::build(px, face, &back));
             return;
         }
         // a finished job for this size: swap it in
         if let Some((jp, jc, jb, rx)) = &self.cards_job {
-            if (*jp, *jc, jb.as_str()) == (px, compact, back.as_str()) {
+            if (*jp, *jc, jb.as_str()) == (px, face, back.as_str()) {
                 if let Ok(p) = rx.try_recv() {
                     self.cards = Some(CardSet::upload(p));
                     self.cards_job = None;
@@ -920,12 +998,10 @@ impl App {
         // otherwise start one (the old cards stay on screen, scaled, until it's ready;
         // making a set takes long enough on the main thread to be a visible hitch)
         if self.now - self.want_since > 0.18 || matches!(self.script, Some(Script::Bench)) {
-            let (tx, rx) = std::sync::mpsc::channel();
             let b = back.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(CardSet::raster(px, compact, &b));
-            });
-            self.cards_job = Some((px, compact, back, rx));
+            if let Some(rx) = crate::web::job(move || CardSet::raster(px, face, &b)) {
+                self.cards_job = Some((px, face, back, rx));
+            }
         }
     }
 
@@ -1008,44 +1084,34 @@ impl App {
             }
             return false;
         }
+        let at = p.history.len();
         p.history.push(p.game.clone());
-        if p.history.len() > 400 {
-            p.history.remove(0);
-        }
+        p.moves.push(mv);
+        // the card a foundation move sends home
+        let sent_home = match (&p.game, &mv) {
+            (Game::Klondike(st), Move::K(klondike::Move::Move { from, to: klondike::To::Found })) => klondike::pickup(st, *from).and_then(|c| c.first().copied()),
+            _ => None,
+        };
         let res = p.game.apply(&mv);
         if let Some(before) = p.history.last() {
             p.feats.observe(before, &mv, &p.game);
         }
         // the Solver's golden path: following it keeps the plan, leaving it
         // means a new plan (and a tip, as the player strayed)
-        let on_path = self.solver_line.first().is_some_and(|&m| same_move(m, mv));
-        let strayed = !on_path && !from_auto && self.prog.settings.k_solver && !self.solver_line.is_empty();
-        if on_path {
-            self.solver_line.remove(0);
-        } else {
-            self.solver_line.clear();
-        }
-        let Some(p) = self.play.as_mut() else { return false };
+        let had_line = p.guide.line(at).is_some();
+        let on_path = p.guide.moved(at, mv);
+        let strayed = had_line && !on_path && !from_auto && self.prog.settings.k_solver && p.obj.is_none();
         let first = !p.started;
         p.started = true;
         p.start_timer(now);
         p.sel = None;
-        p.hint_ids.clear();
-        p.hint_stock = false;
-        p.hint_hold = false;
-        self.solver_gen += 1;
+        p.clear_hint();
         let kind = p.kind();
         if first {
             self.prog.record_start(kind);
         }
-        if on_path && self.prog.settings.k_solver {
-            // no new search needed: highlight the next golden move straight away
-            self.solver_done = self.solver_gen;
-            if let Some(&next) = self.solver_line.first() {
-                self.show_move(next, true);
-            }
-        } else if strayed {
-            self.toast(Icon::Key, "Off the Solver's path", "Follow the golden cards. The Solver is working out a new plan.", false, true);
+        if strayed {
+            self.toast(Icon::Key, "Off the Solver's path", "Working out a new plan from here.", false, true);
         }
         let is_draw = matches!(mv, Move::K(klondike::Move::Draw) | Move::P(pyramid::Move::Draw) | Move::T(tripeaks::Move::Draw));
         // the rising tone starts again from the bottom each time a card comes from the deck
@@ -1062,20 +1128,22 @@ impl App {
             }
             r
         };
+        let mut landed = None;
         let p = self.play.as_ref().unwrap();
         if is_draw {
-            self.sfx(if res.recycle { Sfx::Slide } else { Sfx::Flip });
+            self.sfx(if res.recycle { Sfx::Slide } else { Sfx::Flip(0) });
         } else {
             match (&p.game, mv) {
                 (Game::Klondike(st), Move::K(klondike::Move::Move { to, .. })) => {
                     let _ = st;
                     if to == klondike::To::Found {
                         self.sfx(Sfx::Foundation(run));
+                        landed = sent_home;
                     } else {
-                        self.sfx(Sfx::Place);
+                        self.sfx(Sfx::Place(0));
                     }
                     if !res.flipped.is_empty() {
-                        self.later(0.12, Event::Sound(Sfx::Flip));
+                        self.later(0.12, Event::Sound(Sfx::Flip(0)));
                     }
                 }
                 (Game::Pyramid(_), Move::P(pyramid::Move::King(_))) => self.sfx(Sfx::Pair(0)),
@@ -1090,7 +1158,13 @@ impl App {
             }
         }
         self.dirty = true;
-        self.after_move(from_auto);
+        if let (Some(c), Game::Klondike(st)) = (landed, &self.play.as_ref().unwrap().game) {
+            let f = self.geo.found_col(tstrio_core::cards::suit(c));
+            let (x, y) = (self.geo.top_x(f) + self.geo.w / 2.0, self.geo.top_y + self.table_y + self.geo.h / 2.0);
+            let done = st.foundations[tstrio_core::cards::suit(c)].len() == 13;
+            self.sparks(x, y, if done { 46 } else { 12 });
+        }
+        self.after_move();
         true
     }
 
@@ -1121,11 +1195,16 @@ impl App {
             }),
             round: p.round,
             draw3: matches!(&p.game, Game::Klondike(s) if s.draw_count == 3),
+            scoring: if let Game::Klondike(s) = &p.game { s.scoring } else { Default::default() },
+            recycles: if let Game::Klondike(s) = &p.game { s.recycles } else { 0 },
+            boards: p.boards.max(1),
+            helped: p.solver_used,
+            hints: p.hints,
             cleared: p.game.cleared(),
         }
     }
 
-    fn after_move(&mut self, from_auto: bool) {
+    fn after_move(&mut self) {
         let now = self.now;
         let p = self.play.as_ref().unwrap();
         if p.game.is_won() {
@@ -1151,14 +1230,6 @@ impl App {
             self.unlock(false, secs, score, false);
         }
         let p = self.play.as_ref().unwrap();
-        if let Game::Klondike(st) = &p.game {
-            if !from_auto && !p.auto && self.prog.settings.auto_complete && klondike::can_auto_complete(st) {
-                self.play.as_mut().unwrap().auto = true;
-                self.toast(Icon::Play, "Finishing up", "Sending every card home…", false, true);
-                self.later(0.25, Event::AutoStep);
-            }
-        }
-        let p = self.play.as_ref().unwrap();
         if !p.stuck_told && p.game.is_stuck() {
             self.play.as_mut().unwrap().stuck_told = true;
             self.later(0.5, Event::Stuck);
@@ -1176,6 +1247,26 @@ impl App {
             ObjKind::Challenge(_) => self.prog.challenge_done(&o.date, o.slot()),
             ObjKind::Event(s) => self.prog.event_stage(&o.date) > s,
         }
+    }
+
+    /// The rest of the game can play itself, and the player may ask for that.
+    pub fn can_finish(&mut self) -> bool {
+        let on = self.prog.settings.auto_complete && !self.home && self.pending.is_none();
+        let Some(p) = self.play.as_mut().filter(|p| on && !p.finished && !p.auto) else { return false };
+        let Game::Klondike(st) = &p.game else { return false };
+        *p.can_finish.get_or_insert_with(|| klondike::auto_wins(st))
+    }
+
+    /// Plays the rest of the cards home, once the player has asked for it.
+    pub fn finish_game(&mut self) {
+        if !self.can_finish() {
+            return;
+        }
+        let p = self.play.as_mut().unwrap();
+        p.clear_hint();
+        p.auto = true;
+        self.drag = None;
+        self.later(0.1, Event::AutoStep);
     }
 
     fn auto_step(&mut self) {
@@ -1377,7 +1468,7 @@ impl App {
             store::set_saved(&mut self.prog, None);
         }
         if self.script.is_none() {
-            store::save(&self.prog);
+            store::save(self.slot, &self.prog);
         }
         if won {
             self.sfx(Sfx::Win);
@@ -1419,6 +1510,34 @@ impl App {
             let to = Vis { x: px + dx * far - cw / 2.0, y: py + dy * far - ch / 2.0, rot: v.cur.rot + spin, face: v.cur.face };
             v.anim = Some(Anim { from: v.cur, to, t0: now + sweep as f64 * CELEBRATE_EXIT_SPREAD, dur: CELEBRATE_EXIT_DUR });
             v.target = to;
+        }
+    }
+
+    /// A burst of gold sparks round a card that has just landed at (x, y).
+    pub fn sparks(&mut self, x: f32, y: f32, n: usize) {
+        if self.prog.settings.reduce_motion {
+            return;
+        }
+        let t0 = self.now + self.motion() * 0.75;
+        let (w, h) = (self.geo.w * 0.5, self.geo.h * 0.5);
+        for i in 0..n {
+            let r = |k: u32| ((random_seed() ^ (i as u32 * 7919 + k * 104_729)) % 1000) as f32 / 1000.0;
+            let a = (i as f32 + r(1)) / n as f32 * std::f32::consts::TAU;
+            let speed = 50.0 + r(2) * 130.0;
+            let size = 2.0 + r(3) * 3.0;
+            self.confetti.push(Particle {
+                x: x + a.cos() * w,
+                y: y + a.sin() * h,
+                vx: a.cos() * speed,
+                vy: a.sin() * speed - 40.0,
+                rot: 0.0,
+                vr: 0.0,
+                w: size,
+                h: size,
+                color: rgba(["#ffe9a8", "#ffd45a", "#fff6da"][i % 3], 1.0),
+                t0,
+                until: Some(t0 + 0.45 + r(4) as f64 * 0.35),
+            });
         }
     }
 
@@ -1465,6 +1584,7 @@ impl App {
                 h: 3.0 + rnd() * 4.0,
                 color: c,
                 t0: self.now + rnd() as f64 * 0.8,
+                until: None,
             });
         }
     }
@@ -1477,134 +1597,16 @@ impl App {
         }
         p.game = p.history.pop().unwrap();
         p.game.set_used_undo();
-        self.solver_line.clear();
-        let Some(p) = self.play.as_mut() else { return };
-        p.stuck_told = false;
+        let mv = p.moves.pop();
+        p.guide.undone(p.history.len(), mv);
         // step the rising tone back with the move
         p.sound_run = p.sound_run.saturating_sub(1);
-        p.sel = None;
-        p.hint_ids.clear();
-        p.hint_stock = false;
-        p.hint_hold = false;
-        self.solver_gen += 1;
-        self.sfx(Sfx::Undo);
-        self.dirty = true;
-        self.persist();
-    }
-
-    pub fn hint(&mut self) {
-        let Some(p) = self.play.as_mut() else { return };
-        if p.finished {
-            return;
-        }
-        let Some(mv) = p.game.hint() else {
-            // nothing to suggest: offer the way out (Solver, Undo, Restart, New game)
-            self.sfx(Sfx::Invalid);
-            if self.modal.is_none() {
-                self.open_modal(Modal::Stuck);
-            }
-            return;
-        };
-        self.show_move(mv, false);
-        self.sfx(Sfx::Hint);
-    }
-
-    /// Solver option (every game): keeps the next move of a solution highlighted.
-    /// The solver runs on a thread; its answer is used only if the position
-    /// has not changed meanwhile.
-    pub fn run_solver(&mut self) {
-        let on = self.prog.settings.k_solver;
-        let Some(p) = &self.play else { return };
-        if !on || self.home || p.finished || p.auto || self.pending.is_some() {
-            return;
-        }
-        if !p.solver_used {
-            // the solution is on screen from here on (shown on the win box; rewards are unchanged, as in the APK)
-            self.play.as_mut().unwrap().solver_used = true;
-            self.persist();
-            return;
-        }
-        let Some(p) = &self.play else { return };
-        if let Some((gen, rx)) = &self.solver_req {
-            match rx.try_recv() {
-                Ok(ans) => {
-                    let gen = *gen;
-                    self.solver_req = None;
-                    if gen == self.solver_gen {
-                        if ans.from_start {
-                            self.solver_restart();
-                        } else if ans.rewind > 0 {
-                            self.solver_rewind(ans.rewind);
-                        }
-                        self.solver_done = self.solver_gen;
-                        self.solver_line = ans.line;
-                        if let Some(&m) = self.solver_line.first() {
-                            self.show_move(m, true);
-                        } else {
-                            // no winning line anywhere in this game: say so rather than stay silent
-                            self.sfx(Sfx::Invalid);
-                            self.toast(Icon::Key, "No win on this deal", "The Solver can't find a way to win from here. Restart or deal a new game.", false, false);
-                        }
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.solver_req = None,
-                Err(_) => {}
-            }
-            return;
-        }
-        if self.solver_done == self.solver_gen {
-            return;
-        }
-        let g = p.game.clone();
-        let back: Vec<Game> = p.history.iter().rev().cloned().collect();
-        let start = p.initial.clone();
-        let (tx, rx) = channel();
-        let spawned = std::thread::Builder::new().stack_size(64 << 20).spawn(move || {
-            let _ = tx.send(solver_search(&g, &back, Some(&start)));
-        });
-        if spawned.is_ok() {
-            self.solver_req = Some((self.solver_gen, rx));
-        }
-    }
-
-    /// Takes back `n` moves at once, to where the Solver can still win.
-    fn solver_rewind(&mut self, n: usize) {
-        let Some(p) = self.play.as_mut() else { return };
-        let n = n.min(p.history.len());
-        if n == 0 {
-            return;
-        }
-        let at = p.history.len() - n;
-        p.game = p.history[at].clone();
-        p.history.truncate(at);
-        p.game.set_used_undo();
-        p.stuck_told = false;
-        p.sel = None;
-        self.solver_gen += 1;
-        self.sfx(Sfx::Undo);
-        self.dirty = true;
-        let s = if n == 1 { "" } else { "s" };
-        self.toast(Icon::Undo, "Solver rewound", &format!("Took back {n} move{s} to where this deal can still be won."), false, true);
-        self.persist();
-    }
-
-    /// Back to the deal's first position (when the undo history can't reach a winnable spot).
-    fn solver_restart(&mut self) {
-        let Some(p) = self.play.as_mut() else { return };
-        p.game = p.initial.clone();
-        p.history.clear();
-        p.game.set_used_undo();
-        p.stuck_told = false;
-        p.sel = None;
-        self.solver_gen += 1;
-        self.sfx(Sfx::Undo);
-        self.dirty = true;
-        self.toast(Icon::Undo, "Solver rewound", "Back to the start of this deal. Follow the golden cards to win.", false, true);
+        self.back_in_time(Sfx::Undo);
         self.persist();
     }
 
     /// Highlights the cards (or the stock) a move uses.
-    fn show_move(&mut self, mv: Move, hold: bool) {
+    pub fn show_move(&mut self, mv: Move, hold: bool) {
         let now = self.now;
         let Some(p) = self.play.as_mut() else { return };
         if !p.game.is_legal(&mv) {
@@ -1639,6 +1641,14 @@ impl App {
         }
         p.hint_ids = ids;
         p.hint_stock = stock;
+        p.hint_slot = match (&p.game, mv) {
+            (Game::Klondike(st), Move::K(klondike::Move::Move { to: klondike::To::Tab(t), .. })) if st.tableau[t].is_empty() => Some(layout::SlotKind::Tab(t)),
+            (Game::Klondike(st), Move::K(klondike::Move::Move { to: klondike::To::Found, .. })) => {
+                let f = p.hint_ids.first().map(|&c| tstrio_core::cards::suit(c)).filter(|&f| st.foundations[f].is_empty());
+                f.map(|f| layout::SlotKind::Found(Some(f)))
+            }
+            _ => None,
+        };
         p.hint_t = now;
         p.hint_hold = hold;
     }
@@ -1664,7 +1674,11 @@ impl App {
 
     pub fn reset_progress(&mut self) {
         let settings = self.prog.settings.clone();
-        self.prog = Progress { settings, system: tstrio_core::progress::SYSTEM, ..Default::default() };
+        let name = std::mem::take(&mut self.prog.name);
+        self.prog = Progress { settings, name, system: tstrio_core::progress::SYSTEM, ..Default::default() };
+        // the game on the table goes with it
+        self.play = None;
+        self.home = true;
         self.persist();
     }
 
@@ -1689,102 +1703,4 @@ impl App {
     }
 
 
-}
-
-/// The Solver's search. A winning line from the position if there is one;
-/// otherwise the latest earlier position (newest first in `back`) that can
-/// still be won, with how many moves to take back; failing both, the
-/// best-looking single move.
-fn solver_search(g: &Game, back: &[Game], start: Option<&Game>) -> SolverAnswer {
-    if let Some(line) = g.solve(60_000).filter(|l| !l.is_empty()) {
-        return SolverAnswer { line, rewind: 0, from_start: false };
-    }
-    for (i, earlier) in back.iter().enumerate().take(SOLVER_REWIND_LIMIT) {
-        if let Some(line) = earlier.solve(SOLVER_REWIND_BUDGET).filter(|l| !l.is_empty()) {
-            return SolverAnswer { line, rewind: i + 1, from_start: false };
-        }
-    }
-    // the oldest kept position (the deal's start, which was proven winnable)
-    if let Some(first) = back.last() {
-        if let Some(line) = first.solve(200_000).filter(|l| !l.is_empty()) {
-            return SolverAnswer { line, rewind: back.len(), from_start: false };
-        }
-    }
-    // undo history is not kept when the app closes: go back to the deal's start,
-    // which every deal is proven winnable from
-    if let Some(line) = start.and_then(|s| s.solve(400_000)).filter(|l| !l.is_empty()) {
-        return SolverAnswer { line, rewind: back.len().max(1), from_start: true };
-    }
-    SolverAnswer { line: g.hint().into_iter().collect(), rewind: 0, from_start: false }
-}
-
-/// The same play, whichever order a Pyramid pair's two cards were picked in.
-fn same_move(a: Move, b: Move) -> bool {
-    match (a, b) {
-        (Move::P(pyramid::Move::Pair(x, y)), Move::P(pyramid::Move::Pair(u, v))) => (x, y) == (u, v) || (x, y) == (v, u),
-        _ => a == b,
-    }
-}
-
-#[cfg(test)]
-mod solver_tests {
-    use super::*;
-    use tstrio_core::{Difficulty, GameKind};
-
-    /// Play a deal into a dead end, then check the Solver rewinds to a position
-    /// it can still win from, and that its golden line really wins from there.
-    #[test]
-    fn solver_rewinds_to_a_winnable_position() {
-        let mut checked = 0;
-        for seed in 1..400u32 {
-            let (start, _) = Game::new(GameKind::Pyramid, seed, Difficulty::Hard);
-            // a careless player: always the first legal pair, else draw
-            let mut g = start.clone();
-            let mut history = vec![];
-            while !g.is_won() && !g.is_stuck() && history.len() < 300 {
-                let Game::Pyramid(st) = &g else { break };
-                let m = match pyramid::legal_moves(st).first() {
-                    Some(&m) => Move::P(m),
-                    None if pyramid::can_draw(st) => Move::P(pyramid::Move::Draw),
-                    None => break,
-                };
-                history.push(g.clone());
-                g.apply(&m);
-            }
-            if !g.is_stuck() || g.solve(60_000).is_some() {
-                continue;
-            }
-            let back: Vec<Game> = history.iter().rev().cloned().collect();
-            let ans = solver_search(&g, &back, Some(&start));
-            assert!(ans.rewind > 0, "seed {seed}: a dead end must rewind");
-            let mut r = history[history.len() - ans.rewind].clone();
-            for m in &ans.line {
-                assert!(r.is_legal(m), "seed {seed}: golden move not legal");
-                r.apply(m);
-            }
-            assert!(r.is_won(), "seed {seed}: golden line does not win");
-            checked += 1;
-            if checked >= 5 {
-                break;
-            }
-        }
-        assert!(checked >= 3, "only {checked} dead ends found");
-    }
-
-    /// A real report: an Easy TriPeaks daily resumed after closing the app (no undo
-    /// history), stuck with one card left. The Solver must go back to the start and win.
-    #[test]
-    fn solver_recovers_a_resumed_dead_end() {
-        let g: Game = serde_json::from_str(r#"{"Tripeaks": {"best_streak": 4, "cards": [42, 32, 1, 18, 7, 2, 37, 29, 40, 36, 51, 21, 50, 4, 43, 0, 46, 12, 47, 33, 34, 44, 3, 49, 26, 20, 6, 19], "difficulty": "easy", "moves": 50, "peaks_cleared": 2, "removed": [true, true, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true], "score": 3550, "seed": 3662559895, "stock": [], "streak": 0, "used_undo": false, "waste": [8, 33, 47, 20, 34, 16, 10, 30, 44, 6, 46, 21, 24, 36, 17, 3, 39, 51, 50, 49, 27, 26, 14, 0, 28, 29, 4, 18, 43, 13, 31, 19, 7, 45, 41, 42, 2, 11, 12, 37, 15, 40, 38, 35, 5, 32, 23, 22, 48, 25, 9], "wrap": true}}"#).unwrap();
-        let start: Game = serde_json::from_str(r#"{"Tripeaks": {"best_streak": 0, "cards": [42, 32, 1, 18, 7, 2, 37, 29, 40, 36, 51, 21, 50, 4, 43, 0, 46, 12, 47, 33, 34, 44, 3, 49, 26, 20, 6, 19], "difficulty": "easy", "moves": 0, "peaks_cleared": 0, "removed": [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false], "score": 0, "seed": 3662559895, "stock": [9, 25, 48, 22, 23, 5, 35, 38, 15, 11, 41, 45, 31, 13, 28, 14, 27, 39, 17, 24, 30, 10, 16], "streak": 0, "used_undo": false, "waste": [8], "wrap": true}}"#).unwrap();
-        assert!(g.is_stuck());
-        let ans = solver_search(&g, &[], Some(&start));
-        assert!(ans.from_start, "must go back to the deal's start");
-        let mut r = start.clone();
-        for m in &ans.line {
-            assert!(r.is_legal(m), "golden move not legal");
-            r.apply(m);
-        }
-        assert!(r.is_won(), "golden line does not win");
-    }
 }

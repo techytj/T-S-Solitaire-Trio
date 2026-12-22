@@ -7,15 +7,21 @@
 mod app;
 mod art;
 mod celebrate;
+mod guide;
 mod intro;
 mod layout;
+mod lobby;
 mod perf;
+mod people;
+#[cfg_attr(target_arch = "wasm32", path = "update_web.rs")]
 mod update;
 mod screens;
 mod sound;
 mod store;
 mod table;
+mod tex;
 mod ui;
+mod web;
 
 use app::{App, Script};
 use macroquad::miniquad::conf::{Icon, LinuxBackend, Platform};
@@ -30,7 +36,7 @@ fn has_arg(name: &str) -> bool {
 }
 
 fn icon() -> Icon {
-    let px = |n: u32| art::rasterize(&art::logo_svg(), n, n);
+    let px = |n: u32| art::rasterize(&art::logo_icon_svg(n), n, n);
     Icon {
         small: px(16).try_into().unwrap_or([0; 1024]),
         medium: px(32).try_into().unwrap_or([0; 4096]),
@@ -150,6 +156,18 @@ async fn run() {
     } else {
         None
     };
+    // web: the card and table art, drawn at build time (see art::prebuilt_list)
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Ok(bin) = macroquad::file::load_file("art.bin").await {
+            art::prebuilt::load(&bin);
+        }
+        macroquad::experimental::coroutines::start_coroutine(async {
+            if let Ok(bin) = macroquad::file::load_file("art-extra.bin").await {
+                art::prebuilt::load(&bin);
+            }
+        });
+    }
     let mut app = App::new(script);
     // save the game in progress before the window closes
     prevent_quit();

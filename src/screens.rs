@@ -1,6 +1,7 @@
 //! Home screen, the in-game bar, and every dialog (settings, stats,
 //! achievements, daily calendar, win, no-moves, new game).
 
+use crate::guide::{Outlook, SolverState};
 use crate::app::*;
 use crate::art::{self, Icon};
 use crate::ui::*;
@@ -10,19 +11,12 @@ use tstrio_core::{klondike, level_detail, Difficulty, Game, GameKind};
 use macroquad::prelude::*;
 
 /// Menu tile colours per game: frame, title bar top/bottom, level ball light/dark.
-const TILE_COLORS: [(&str, &str, &str, &str, &str); 3] = [
+pub(crate) const TILE_COLORS: [(&str, &str, &str, &str, &str); 3] = [
     ("#4aa3ec", "#2f86d6", "#1d62ad", "#5fb6ff", "#1546a0"),
     ("#ffad3b", "#f58a1f", "#cf6410", "#ffb347", "#c2560e"),
     ("#57c96a", "#36a84c", "#227a35", "#7fe07a", "#1f7a30"),
 ];
-/// Small tiles (Daily Challenges, Today's Event, Victories): frame, bar top/bottom, body top/bottom.
-const SMALL_COLORS: [(&str, &str, &str, &str, &str); 3] = [
-    ("#5b7fe6", "#25459e", "#1a3580", "#2e4fb3", "#15296e"),
-    ("#a37bff", "#6a42cc", "#4f2ea6", "#6d4fd6", "#c98d4a"),
-    ("#e8c050", "#b07c16", "#8a5c0c", "#3b2c74", "#1b1446"),
-];
-
-fn kind_index(k: GameKind) -> usize {
+pub(crate) fn kind_index(k: GameKind) -> usize {
     match k {
         GameKind::Klondike => 0,
         GameKind::Pyramid => 1,
@@ -30,7 +24,7 @@ fn kind_index(k: GameKind) -> usize {
     }
 }
 
-enum Act {
+pub(crate) enum Act {
     Play(GameKind, Difficulty),
     Obj(Objective),
     /// start without asking (the player already agreed to leave the current game)
@@ -47,9 +41,18 @@ enum Act {
     Undo,
     Hint,
     ToggleSolver,
+    /// go back to where the game can be won (true: with the Solver on)
+    Rescue(bool),
+    RescueLater,
+    Players,
+    FollowFar,
     Fullscreen,
     ToggleSound,
     Reset,
+}
+
+fn moves_word(n: usize) -> String {
+    format!("{n} move{}", if n == 1 { "" } else { "s" })
 }
 
 fn subtitle(g: &Game) -> String {
@@ -71,7 +74,7 @@ fn subtitle(g: &Game) -> String {
 }
 
 impl App {
-    fn apply(&mut self, a: Act) {
+    pub(crate) fn apply(&mut self, a: Act) {
         match a {
             Act::Play(k, d) if self.game_in_progress() => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
             Act::Obj(o) if self.other_obj_in_progress(&o).is_some() => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
@@ -89,21 +92,11 @@ impl App {
             Act::Close => self.close_modal(),
             Act::Undo => self.undo(),
             Act::Hint => self.hint(),
-            Act::ToggleSolver => {
-                let on = !self.prog.settings.k_solver;
-                self.prog.settings.k_solver = on;
-                self.persist();
-                self.solver_gen += 1;
-                self.solver_line.clear();
-                if !on {
-                    if let Some(p) = self.play.as_mut() {
-                        p.hint_hold = false;
-                        p.hint_ids.clear();
-                        p.hint_stock = false;
-                    }
-                }
-                self.toast(Icon::Key, if on { "Solver on" } else { "Solver off" }, if on { "Step-by-step solution shown. Follow it or pause to play on your own." } else { "Hints only when you ask." }, true, false);
-            }
+            Act::ToggleSolver => self.toggle_solver(),
+            Act::Rescue(guide) => self.rescue(guide),
+            Act::Players => self.open_players(),
+            Act::RescueLater => self.rescue_later(),
+            Act::FollowFar => self.follow_far(),
             Act::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
                 set_fullscreen(self.fullscreen);
@@ -146,18 +139,23 @@ impl App {
         let can_undo = !p.history.is_empty() && !p.finished;
         let started = !p.history.is_empty();
         let finished = p.finished;
-        let solver_on = self.prog.settings.k_solver;
+        let solver_on = self.solver_on();
+        let (slabel, sstate) = self.solver_label();
+        let scol = match sstate {
+            SolverState::Off => "#e2c58a",
+            SolverState::Lost => "#ff9b6b",
+            _ => "#ffd45a",
+        };
         let xp = self.prog.game_xp.get(&kind).copied().unwrap_or(0);
         let glv = self.prog.game_level(kind);
 
         let mut act = None;
         // ---- top bar: back, game XP, score ----
-        self.ui.rect(0.0, 0.0, w, tb, Color::new(0.0, 0.03, 0.02, 0.34));
-        self.ui.rect(0.0, tb, w, 4.0, Color::new(0.0, 0.0, 0.0, 0.12));
+        self.ui.rail(Rect::new(0.0, 0.0, w, tb), true);
         let br = Rect::new(0.0, 0.0, tb, tb);
         let bhov = self.ui.hover(br);
-        self.ui.rect(0.0, 0.0, tb, tb, rgba(if bhov { "#1b2d45" } else { "#0e1a2b" }, 0.96));
-        self.ui.rrect_line(1.0, 1.0, tb - 2.0, tb - 2.0, 2.0, 1.2, Color::new(1.0, 1.0, 1.0, 0.30));
+        self.ui.rect(0.0, 0.0, tb, tb - 2.0, Color::new(0.0, 0.0, 0.0, if bhov { 0.12 } else { 0.34 }));
+        self.ui.rect(tb, 0.0, 1.5, tb - 2.0, rgba("#d1a640", 0.55));
         let isz = tb * 0.5;
         self.ui.icon(Icon::Back, (tb - isz) / 2.0, (tb - isz) / 2.0, isz, WHITE);
         if bhov {
@@ -171,7 +169,8 @@ impl App {
         let px = tb + 8.0;
         let py = 6.0;
         let ph = tb - 12.0;
-        self.ui.rrect(px, py, pw, ph, 6.0, Color::new(0.0, 0.0, 0.0, 0.26));
+        self.ui.rrect_grad(px, py, pw, ph, 8.0, Color::new(0.0, 0.0, 0.0, 0.55), Color::new(0.0, 0.0, 0.0, 0.32));
+        self.ui.rrect_line(px, py, pw, ph, 8.0, 1.0, rgba("#e8c877", 0.30));
         let (_, _, _, la, lb) = TILE_COLORS[ki];
         let r = ph * 0.36;
         self.level_orb(px + 10.0 + r, py + ph / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
@@ -200,29 +199,31 @@ impl App {
         // ---- bottom toolbar ----
         let th = tool_bar_h(w);
         let ty = h - th;
-        self.ui.rect(0.0, ty, w, th, Color::new(0.0, 0.03, 0.02, 0.40));
-        self.ui.rect(0.0, ty, w, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
-        self.ui.rect(0.0, ty - 4.0, w, 4.0, Color::new(0.0, 0.0, 0.0, 0.10));
-        let items: [(Icon, &str, bool, &str); 6] = [
-            (Icon::Add, "New", true, "#4aa8ff"),
-            (Icon::Key, "Solver", true, if solver_on { "#ffd45a" } else { "#e2c58a" }),
-            (Icon::Hint, "Hint", !finished, "#ffe066"),
-            (Icon::Recycle, "Undo All", started && !finished, "#e0a35a"),
-            (Icon::Undo, "Undo", can_undo, "#e0a35a"),
-            (Icon::Dots, "More", true, "#ffffff"),
+        self.ui.rail(Rect::new(0.0, ty, w, th), false);
+        // daily challenges and events are played unaided: no Solver, no Hint
+        let guided = self.guided();
+        let items: [(usize, Icon, &str, bool, &str); 6] = [
+            (0, Icon::Add, "New", true, "#4aa8ff"),
+            (1, Icon::Key, &slabel, true, scol),
+            (2, Icon::Hint, "Hint", !finished, "#ffe066"),
+            (3, Icon::Recycle, "Undo All", started && !finished, "#e0a35a"),
+            (4, Icon::Undo, "Undo", can_undo, "#e0a35a"),
+            (5, Icon::Dots, "More", true, "#ffffff"),
         ];
+        let items: Vec<_> = items.into_iter().filter(|it| guided || !matches!(it.0, 1 | 2)).collect();
         let maxw = w.min(720.0);
         let x0 = (w - maxw) / 2.0;
-        let cw = maxw / 6.0;
+        let cw = maxw / items.len() as f32;
         let isz = if small { 26.0 } else { 30.0 };
         let lfs = if small { 13.0 } else { 15.0 };
-        for (i, (icon, label, enabled, col)) in items.iter().enumerate() {
-            let r = Rect::new(x0 + i as f32 * cw, ty, cw, th);
+        for (at, (i, icon, label, enabled, col)) in items.iter().enumerate() {
+            let i = *i;
+            let r = Rect::new(x0 + at as f32 * cw, ty, cw, th);
             let hov = *enabled && self.ui.hover(r);
             let on = i == 1 && solver_on;
             if on {
-                self.ui.rrect(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, rgba("#ffd45a", 0.16));
-                self.ui.rrect_line(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, 1.2, rgba("#ffd45a", 0.55));
+                self.ui.rrect(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, rgba(scol, 0.16));
+                self.ui.rrect_line(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, 1.2, rgba(scol, 0.55));
             } else if hov {
                 self.ui.rrect(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, Color::new(1.0, 1.0, 1.0, 0.08));
             }
@@ -236,6 +237,8 @@ impl App {
             if *enabled && self.ui.click(r) {
                 act = Some(match i {
                     0 => Act::Open(Modal::NewGame(kind)),
+                    // lost: open the way back again
+                    1 if sstate == SolverState::Lost => Act::Open(Modal::Rescue),
                     1 => Act::ToggleSolver,
                     2 => Act::Hint,
                     3 => Act::Restart,
@@ -250,7 +253,7 @@ impl App {
     }
 
     /// Shortens text with an ellipsis to fit a width.
-    fn fit(&self, s: &str, maxw: f32, size: f32) -> String {
+    pub(crate) fn fit(&self, s: &str, maxw: f32, size: f32) -> String {
         if self.ui.measure(s, size, Weight::Regular) <= maxw {
             return s.to_string();
         }
@@ -263,141 +266,8 @@ impl App {
 
     // ---------- home ----------
 
-    pub fn home_screen(&mut self) {
-        let (w, h) = (self.ui.w, self.ui.h);
-        // blue menu backdrop with a faint diamond lattice
-        self.ui.rrect_grad(0.0, 0.0, w, h, 0.0, rgba("#0f3c80", 1.0), rgba("#0a2756", 1.0));
-        let step = 46.0;
-        let lat = Color::new(1.0, 1.0, 1.0, 0.035);
-        let mut lx = -h;
-        while lx < w {
-            self.ui.line(lx, 0.0, lx + h, h, 1.0, lat);
-            self.ui.line(lx + h, 0.0, lx, h, 1.0, lat);
-            lx += step;
-        }
-
-        if self.ui.live() && self.ui.wheel != 0.0 {
-            self.scroll -= self.ui.wheel.signum() * 70.0;
-        }
-        if self.ui.live() && self.ui.down && (self.ui.mouse - self.ui.press_at).length() > 12.0 {
-            let dy = self.ui.delta.y;
-            self.scroll -= dy;
-        }
-        let pad = if w < 640.0 { 12.0 } else { 32.0 };
-        let maxw = 1180.0f32.min(w - 2.0 * pad);
-        let x0 = (w - maxw) / 2.0;
-        let header_h = if w < 640.0 { 64.0 } else { 76.0 };
-        let mut y = header_h + if w < 640.0 { 16.0 } else { 26.0 } - self.scroll;
-        let mut act: Option<Act> = None;
-
-        // game tiles: three tall tiles, then Daily Challenges and Today's Event
-        let cols = if maxw >= 720.0 { 3 } else { 2 };
-        let gap = if w < 640.0 { 12.0 } else { 18.0 };
-        let tw = (maxw - gap * (cols as f32 - 1.0)) / cols as f32;
-        let title_h = (tw * 0.13).clamp(34.0, 50.0);
-        let art_h = if cols == 3 { (tw * 1.0).min((h - header_h) * 0.56).max(tw * 0.62) } else { tw * 1.28 };
-        let tall = title_h + art_h;
-        let saved = self.saved();
-        self.ensure_tiles((tw * self.ui.u).round() as u32);
-        for (i, k) in GameKind::ALL.iter().enumerate() {
-            let (c, r) = if cols == 3 { (i, 0) } else { (i % 2, i / 2) };
-            let tx = x0 + c as f32 * (tw + gap);
-            let ty = y + r as f32 * (tall + gap);
-            let resume = saved.as_ref().is_some_and(|s| s.game.kind() == *k);
-            if self.game_tile(i, *k, tx, ty, tw, title_h, art_h, resume) {
-                act = Some(if resume { Act::Resume } else { Act::Open(Modal::NewGame(*k)) });
-            }
-        }
-        let small_h = if cols == 3 { (tall * 0.40).clamp(150.0, 230.0) } else { (tall - gap) / 2.0 };
-        let smalls: Vec<(f32, f32)> = if cols == 3 {
-            (0..3).map(|i| (x0 + i as f32 * (tw + gap), y + tall + gap)).collect()
-        } else {
-            let sx = x0 + tw + gap;
-            vec![(sx, y + tall + gap), (sx, y + tall + gap + small_h + gap)]
-        };
-        for (i, (sx, sy)) in smalls.into_iter().enumerate() {
-            if let Some(a) = self.small_tile(i, sx, sy, tw, small_h, title_h) {
-                act = Some(a);
-            }
-        }
-        y += 2.0 * tall + gap - if cols == 3 { tall - small_h } else { 0.0 };
-        y += 40.0;
-
-        // this month's daily challenges as one progress bar (the calendar has the detail)
-        if let Some(a) = self.month_progress(x0, y, maxw) {
-            act = Some(a);
-        }
-        y += 128.0;
-        self.ui.text_c(&format!("T&S Solitaire Trio {} · Esc for menu · {} for full screen", env!("CARGO_PKG_VERSION"), if cfg!(target_os = "macos") { "Ctrl+Cmd+F" } else { "F11" }), w / 2.0, y, 12.0, Weight::Regular, Color::new(1.0, 1.0, 1.0, 0.35));
-        y += 40.0;
-
-        let content = y + self.scroll;
-        let max_scroll = (content - h).max(0.0);
-        self.scroll = self.scroll.clamp(0.0, max_scroll);
-        if let Some(a) = self.home_header(w, header_h) {
-            act = Some(a);
-        }
-        if let Some(a) = act {
-            self.apply(a);
-        }
-    }
-
-    /// The menu's top bar: Menu on the left, Victories in the middle, the player level on the right.
-    fn home_header(&mut self, w: f32, hh: f32) -> Option<Act> {
-        let mut act = None;
-        self.ui.rect(0.0, 0.0, w, hh, rgba("#0a1d40", 0.97));
-        self.ui.rect(0.0, hh - 1.0, w, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
-        self.ui.rect(0.0, hh, w, 6.0, Color::new(0.0, 0.0, 0.0, 0.18));
-        // Menu
-        let mr = Rect::new(0.0, 0.0, hh, hh);
-        let mh = self.ui.hover(mr);
-        self.ui.rect(0.0, 0.0, hh, hh, rgba(if mh { "#13284f" } else { "#0b1733" }, 1.0));
-        self.ui.rrect_line(1.0, 1.0, hh - 2.0, hh - 2.0, 2.0, 1.2, Color::new(1.0, 1.0, 1.0, 0.28));
-        self.ui.icon(Icon::Menu, hh * 0.31, hh * 0.13, hh * 0.38, TEXT);
-        self.ui.text_c("Menu", hh / 2.0, hh * 0.56, (hh * 0.21).max(13.0), Weight::Medium, TEXT);
-        if mh {
-            self.ui.hand = true;
-        }
-        if self.ui.click(mr) {
-            act = Some(Act::Open(Modal::Menu { in_game: false }));
-        }
-        // the T&S logo, centred
-        let lh = hh * 0.84;
-        let lw = lh * 580.0 / 185.0;
-        let logo = self.logo.clone();
-        self.ui.image(&logo, w / 2.0 - lw / 2.0, (hh - lh) / 2.0, lw, lh);
-        // Victories, beside Menu when there is room (it is also in the side menu and a home tile)
-        if w >= 760.0 {
-            let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
-            let rw = 120.0;
-            let rr = Rect::new(hh + 8.0, 0.0, rw, hh);
-            let rh = self.ui.hover(rr);
-            let isz = hh * 0.44;
-            let cx = rr.x + rw / 2.0;
-            self.ui.icon(Icon::Trophy, cx - isz / 2.0, hh * 0.08, isz, if rh { GILT2 } else { GILT });
-            self.ui.text_c(&format!("Victories {unlocked}/{}", ACHIEVEMENTS.len()), cx, hh * 0.6, (hh * 0.19).max(12.0), Weight::Medium, TEXT);
-            if rh {
-                self.ui.hand = true;
-            }
-            if self.ui.click(rr) {
-                act = Some(Act::Open(Modal::Achievements { tab: 0 }));
-            }
-        }
-        // player level
-        let lv = self.prog.level();
-        let r = hh * 0.36;
-        let cx = w - 12.0 - r;
-        self.level_orb(cx, hh / 2.0, r, &lv, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
-        if w >= 480.0 {
-            let tx = cx - r - 12.0;
-            self.ui.text_r(&format!("Level {}", lv.level), tx, hh * 0.16, (hh * 0.3).min(22.0), Weight::Semi, GILT2);
-            self.ui.text_r(lv.title, tx, hh * 0.54, (hh * 0.22).min(16.0), Weight::Regular, TEXT);
-        }
-        act
-    }
-
     /// A level badge: coloured ball, gold progress ring, level number.
-    fn level_orb(&mut self, cx: f32, cy: f32, r: f32, lv: &season::LevelInfo, a: Color, b: Color) {
+    pub(crate) fn level_orb(&mut self, cx: f32, cy: f32, r: f32, lv: &season::LevelInfo, a: Color, b: Color) {
         self.ui.circle(cx, cy, r + 5.0, Color::new(0.0, 0.0, 0.0, 0.45));
         self.ui.rrect_grad(cx - r, cy - r, 2.0 * r, 2.0 * r, r, a, b);
         self.ui.circle(cx - r * 0.32, cy - r * 0.38, r * 0.32, Color::new(1.0, 1.0, 1.0, 0.16));
@@ -416,203 +286,8 @@ impl App {
         self.ui.text_c(&t, cx, cy - fs * 0.62, fs, Weight::Semi, WHITE);
     }
 
-    /// One game's tile: coloured frame, title bar, illustration, level badge.
-    #[allow(clippy::too_many_arguments)]
-    fn game_tile(&mut self, i: usize, k: GameKind, x: f32, y: f32, w: f32, title_h: f32, art_h: f32, resume: bool) -> bool {
-        let (frame, bar_a, bar_b, orb_a, orb_b) = TILE_COLORS[i];
-        let h = title_h + art_h;
-        let rect = Rect::new(x, y, w, h);
-        let hov = self.ui.hover(rect);
-        let y = if hov { y - 3.0 } else { y };
-        self.ui.rrect(x + 2.0, y + 7.0, w, h, 10.0, Color::new(0.0, 0.0, 0.0, 0.38));
-        self.ui.rrect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 11.0, rgba(frame, 1.0));
-        // illustration, cropped to the tile's shape
-        if let Some((px, tex)) = &self.tile_tex {
-            let (tw_px, th_px) = (*px as f32, *px as f32 * 4.0 / 3.0);
-            let src_h = (tw_px * art_h / w).min(th_px);
-            let src_y = (th_px - src_h) * 0.6;
-            let u = self.ui.u;
-            draw_texture_ex(&tex[i], x * u, (y + title_h) * u, WHITE, DrawTextureParams { dest_size: Some(vec2(w * u, art_h * u)), source: Some(Rect::new(0.0, src_y, tw_px, src_h)), ..Default::default() });
-        }
-        // title bar
-        self.ui.rrect_grad(x, y, w, title_h, 8.0, rgba(bar_a, 1.0), rgba(bar_b, 1.0));
-        self.ui.rect(x, y + title_h - 8.0, w, 8.0, rgba(bar_b, 1.0));
-        self.ui.rect(x, y + title_h - 2.0, w, 2.0, Color::new(1.0, 1.0, 1.0, 0.35));
-        let isz = title_h * 0.6;
-        let icon = match k {
-            GameKind::Klondike => Icon::Suit(0),
-            GameKind::Pyramid => Icon::Pyramid,
-            GameKind::Tripeaks => Icon::Peaks,
-        };
-        self.ui.icon(icon, x + 12.0, y + (title_h - isz) / 2.0, isz, WHITE);
-        let fs = title_h * 0.56;
-        self.ui.text(k.name(), x + 20.0 + isz + 1.5, y + (title_h - fs) / 2.0 - fs * 0.08 + 1.5, fs, Weight::Semi, Color::new(0.0, 0.0, 0.0, 0.35));
-        self.ui.text(k.name(), x + 20.0 + isz, y + (title_h - fs) / 2.0 - fs * 0.08, fs, Weight::Semi, WHITE);
-        // ribbon and level badge
-        let rib_h = (title_h * 0.74).max(28.0);
-        if resume {
-            self.ui.rrect_grad(x, y + h - rib_h, w, rib_h, 0.0, rgba("#ffe58a", 1.0), rgba("#e2a52c", 1.0));
-            self.ui.text_c("CONTINUE", x + w / 2.0, y + h - rib_h + rib_h * 0.2, rib_h * 0.56, Weight::Semi, INK);
-        }
-        let lv = self.prog.game_level(k);
-        let r = (w * 0.13).clamp(24.0, 50.0);
-        let cy = y + h - r - 16.0 - if resume { rib_h } else { 0.0 };
-        self.level_orb(x + w / 2.0, cy, r, &lv, rgba(orb_a, 1.0), rgba(orb_b, 1.0));
-        if hov {
-            self.ui.hand = true;
-            self.ui.rrect_line(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 11.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.55));
-        }
-        self.ui.click(rect)
-    }
-
-    /// The small tiles: 0 Daily Challenges, 1 Today's Event, 2 Victories.
-    fn small_tile(&mut self, i: usize, x: f32, y: f32, w: f32, h: f32, title_h: f32) -> Option<Act> {
-        let (frame, bar_a, bar_b, body_a, body_b) = SMALL_COLORS[i];
-        let rect = Rect::new(x, y, w, h);
-        let hov = self.ui.hover(rect);
-        let y = if hov { y - 3.0 } else { y };
-        let th = (title_h * 0.82).max(30.0);
-        self.ui.rrect(x + 2.0, y + 7.0, w, h, 10.0, Color::new(0.0, 0.0, 0.0, 0.38));
-        self.ui.rrect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 11.0, rgba(frame, 1.0));
-        self.ui.rrect_grad(x, y, w, h, 8.0, rgba(body_a, 1.0), rgba(body_b, 1.0));
-        self.ui.rrect_grad(x, y, w, th, 8.0, rgba(bar_a, 1.0), rgba(bar_b, 1.0));
-        self.ui.rect(x, y + th - 8.0, w, 8.0, rgba(bar_b, 1.0));
-        self.ui.rect(x, y + th - 2.0, w, 2.0, Color::new(1.0, 1.0, 1.0, 0.3));
-        let title = ["Daily Challenges", "Today's Event", "Victories"][i];
-        let fs = (th * 0.56).min(22.0);
-        let title = self.fit(title, w - 20.0, fs);
-        self.ui.text_c(&title, x + w / 2.0, y + (th - fs) / 2.0 - fs * 0.08, fs, Weight::Semi, WHITE);
-        let rib_h = (th * 0.85).max(26.0);
-        let body_top = y + th;
-        let body_h = h - th - rib_h;
-        let cx = x + w / 2.0;
-        let cy = body_top + body_h / 2.0;
-        let tk = self.today.key();
-        let (ribbon, act) = match i {
-            0 => {
-                // a calendar page with today's date
-                let ph = (body_h * 0.78).min(w * 0.5);
-                let pw = ph * 0.92;
-                let (px, py) = (cx - pw / 2.0, cy - ph / 2.0 + 2.0);
-                self.ui.rrect(px + 2.0, py + 4.0, pw, ph, 8.0, Color::new(0.0, 0.0, 0.0, 0.3));
-                self.ui.rrect_grad(px, py, pw, ph, 8.0, rgba("#fff8e6", 1.0), rgba("#f0dca8", 1.0));
-                self.ui.rrect_grad(px, py, pw, ph * 0.3, 8.0, rgba("#ef5a4c", 1.0), rgba("#c9372c", 1.0));
-                self.ui.rect(px, py + ph * 0.3 - 6.0, pw, 6.0, rgba("#c9372c", 1.0));
-                let mon: String = self.today.month_name().chars().take(3).collect::<String>().to_uppercase();
-                self.ui.text_c(&mon, cx, py + ph * 0.05, ph * 0.19, Weight::Semi, WHITE);
-                self.ui.text_c(&self.today.d.to_string(), cx, py + ph * 0.33, ph * 0.5, Weight::Semi, INK);
-                for dx in [-0.25, 0.25] {
-                    self.ui.circle(cx + pw * dx, py, ph * 0.05, rgba("#d9a441", 1.0));
-                }
-                let done = self.prog.challenges_done_on(&tk);
-                let all = season::CHALLENGES_PER_DAY;
-                let rib = if done >= all { "ALL DONE".to_string() } else { format!("{done} OF {all} DONE") };
-                let d = self.today;
-                (rib, Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d }))
-            }
-            1 => {
-                // the three games as coloured balls; the next stage is lit
-                let ev = self.prog.event(&tk);
-                let stage = self.prog.event_stage(&tk) as usize;
-                let br = (body_h * 0.22).min(w * 0.11);
-                for (j, o) in ev.stages.iter().enumerate() {
-                    let bx = cx + (j as f32 - 1.0) * br * 1.9;
-                    let gi = GameKind::ALL.iter().position(|g| *g == o.game).unwrap_or(0);
-                    let (_, _, _, oa, ob) = TILE_COLORS[gi];
-                    let a = if j < stage || j == stage { 1.0 } else { 0.45 };
-                    self.ui.circle(bx, cy, br + 3.0, Color::new(0.0, 0.0, 0.0, 0.35));
-                    self.ui.rrect_grad(bx - br, cy - br, 2.0 * br, 2.0 * br, br, rgba(oa, a), rgba(ob, a));
-                    if j < stage {
-                        self.ui.icon(Icon::Check, bx - br * 0.6, cy - br * 0.6, br * 1.2, WHITE);
-                    } else {
-                        self.ui.text_c(&(j + 1).to_string(), bx, cy - br * 0.6, br * 1.1, Weight::Semi, WHITE);
-                    }
-                }
-                let name = self.fit(ev.name, w - 20.0, 13.0);
-                self.ui.text_c(&name, cx, cy + br + 8.0, 13.0, Weight::Medium, TEXT);
-                if stage >= ev.stages.len() {
-                    ("COMPLETE".to_string(), Act::Open(Modal::Achievements { tab: 0 }))
-                } else {
-                    (format!("PLAY STAGE {}", stage + 1), Act::Obj(ev.stages[stage].clone()))
-                }
-            }
-            _ => {
-                let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
-                let isz = (body_h * 0.5).min(w * 0.3);
-                self.ui.icon(Icon::Trophy, cx - isz / 2.0, cy - isz / 2.0 - 10.0, isz, GILT2);
-                self.ui.text_c(&format!("{unlocked} of {} victories", ACHIEVEMENTS.len()), cx, cy + isz / 2.0 - 4.0, 13.0, Weight::Medium, TEXT);
-                (format!("{} TROPHIES · {} CROWNS", self.prog.event_trophies, self.prog.crown_count()), Act::Open(Modal::Achievements { tab: 0 }))
-            }
-        };
-        self.ui.rrect_grad(x, y + h - rib_h, w, rib_h, 0.0, rgba("#ffe58a", 1.0), rgba("#e2a52c", 1.0));
-        let rfs = (rib_h * 0.52).min(18.0);
-        let ribbon = self.fit(&ribbon, w - 12.0, rfs);
-        self.ui.text_c(&ribbon, cx, y + h - rib_h + (rib_h - rfs) / 2.0 - rfs * 0.06, rfs, Weight::Semi, INK);
-        if hov {
-            self.ui.hand = true;
-            self.ui.rrect_line(x - 3.0, y - 3.0, w + 6.0, h + 6.0, 11.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.55));
-        }
-        self.ui.click(rect).then_some(act)
-    }
-
-    /// Daily challenges completed this month, out of every challenge the month offers.
-    /// Clicking it opens the challenges calendar on today.
-    fn month_progress(&mut self, x: f32, y: f32, w: f32) -> Option<Act> {
-        let today = self.today;
-        let dim = today.days_in_month();
-        let total = dim as usize * season::CHALLENGES_PER_DAY;
-        let done: usize = (1..=dim).map(|d| self.prog.challenges_done_on(&Date { y: today.y, m: today.m, d }.key())).sum::<usize>().min(total);
-        let frac = if total == 0 { 0.0 } else { done as f32 / total as f32 };
-        let h = 108.0;
-        let r = Rect::new(x, y, w, h);
-        let hov = self.ui.hover(r);
-        self.ui.rrect(x, y, w, h, 16.0, Color::new(1.0, 1.0, 1.0, if hov { 0.085 } else { 0.06 }));
-        self.ui.rrect_line(x, y, w, h, 16.0, 1.0, Color::new(1.0, 1.0, 1.0, if hov { 0.20 } else { 0.12 }));
-        let px = if w < 520.0 { 16.0 } else { 22.0 };
-        let isz = 22.0;
-        self.ui.icon(Icon::Calendar, x + px, y + 16.0, isz, GILT2);
-        let title = format!("{} challenges", today.month_name());
-        self.ui.text(&title, x + px + isz + 10.0, y + 17.0, 17.0, Weight::Semi, TEXT);
-        let pct = (frac * 100.0).round() as u32;
-        let right = if w < 520.0 { format!("{done}/{total}") } else { format!("{done} of {total} completed · {pct}%") };
-        self.ui.text_r(&right, x + w - px, y + 19.0, 13.0, Weight::Medium, if done >= total { GILT2 } else { MUTED });
-        // the bar
-        let bx = x + px;
-        let bw = w - 2.0 * px;
-        let by = y + 56.0;
-        let bh = 14.0;
-        self.ui.rrect(bx, by, bw, bh, bh / 2.0, Color::new(0.0, 0.0, 0.0, 0.28));
-        self.ui.rrect_line(bx, by, bw, bh, bh / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
-        if done > 0 {
-            let fw = (bw * frac).max(bh);
-            self.ui.rrect_grad(bx, by, fw, bh, bh / 2.0, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
-            self.ui.rrect(bx + 3.0, by + 2.0, (fw - 6.0).max(0.0), bh * 0.32, bh * 0.16, Color::new(1.0, 1.0, 1.0, 0.28));
-        }
-        // a tick where today falls, so the player can see if they are on pace
-        let tx = bx + bw * (today.d as f32 / dim as f32);
-        self.ui.rect(tx - 1.0, by - 4.0, 2.0, bh + 8.0, Color::new(1.0, 1.0, 1.0, 0.55));
-        // what the tick means: where you'd be if every challenge so far were done
-        let pace = (today.d as usize * season::CHALLENGES_PER_DAY).min(total);
-        let (label, col) = if done >= pace {
-            ("Today · on pace".to_string(), GILT2)
-        } else {
-            (format!("Today · {pace} to be on pace"), MUTED)
-        };
-        let ls = 11.5;
-        let lw = self.ui.measure(&label, ls, Weight::Medium);
-        let lx = (tx - lw / 2.0).clamp(bx, bx + bw - lw);
-        self.ui.text(&label, lx, by + bh + 8.0, ls, Weight::Medium, col);
-        if hov {
-            self.ui.hand = true;
-        }
-        if self.ui.click(r) {
-            return Some(Act::Open(Modal::Calendar { y: today.y, m: today.m, sel: today }));
-        }
-        None
-    }
-
     /// Draws the dim backdrop and the dialog card; returns the content rect.
-    fn dialog(&mut self, title: &str, w: f32, h: f32, closable: bool) -> (Rect, bool) {
+    pub(crate) fn dialog(&mut self, title: &str, w: f32, h: f32, closable: bool) -> (Rect, bool) {
         let (sw, sh) = (self.ui.w, self.ui.h);
         self.ui.rect(0.0, 0.0, sw, sh, Color::new(0.0, 0.01, 0.05, 0.62));
         let w = w.min(sw - 20.0);
@@ -621,7 +296,9 @@ impl App {
         let y = (sh - h) / 2.0;
         self.ui.shadow(x, y, w, h, 24.0, 0.8);
         self.ui.rrect_grad(x, y, w, h, 24.0, rgba("#121b3f", 0.98), rgba("#070c22", 0.98));
-        self.ui.rrect_line(x, y, w, h, 24.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
+        self.ui.rrect_tex(&self.ui.mat.leather, Rect::new(x, y, w, h), 24.0, 420.0, Color::new(1.0, 1.0, 1.0, 0.30));
+        self.ui.rrect_line(x, y, w, h, 24.0, 1.6, rgba("#e3bd62", 0.70));
+        self.ui.rrect_line(x + 5.0, y + 5.0, w - 10.0, h - 10.0, 19.0, 1.0, rgba("#e3bd62", 0.16));
         self.ui.rrect_grad(x + 1.0, y + 1.0, w - 2.0, 80.0, 24.0, Color::new(1.0, 1.0, 1.0, 0.05), Color::new(1.0, 1.0, 1.0, 0.0));
         let ts = if w < 420.0 { 20.0 } else { 23.0 };
         self.ui.text(title, x + 26.0, y + 22.0, ts, Weight::Semi, TEXT);
@@ -637,6 +314,130 @@ impl App {
             }
         }
         (Rect::new(x + 26.0, y + 70.0, w - 52.0, h - 70.0 - 22.0), close)
+    }
+
+    /// "No more moves": how far back the game can still be won, and the other ways out.
+    fn stuck_body(&mut self, act: &mut Option<Act>) -> bool {
+        let (r, close) = self.dialog("No more moves", 460.0, if self.guided() { 432.0 } else { 290.0 }, true);
+        let mut keep = !close;
+        if !self.guided() {
+            let text = "There are no plays left here. Undo a few moves, or start this deal again: every daily deal is proven to reach its goal.";
+            self.ui.text_wrap(text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+            let bw = (r.w - 10.0) / 2.0;
+            let by = r.bottom() - 102.0;
+            if self.ui.button(Rect::new(r.x, by, r.w, 46.0), "Undo", Some(Icon::Undo), Style::Gold) {
+                *act = Some(Act::Undo);
+                keep = false;
+            }
+            if self.ui.button(Rect::new(r.x, by + 56.0, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
+                *act = Some(Act::Restart);
+            }
+            if self.ui.button(Rect::new(r.x + bw + 10.0, by + 56.0, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
+                *act = Some(Act::Home);
+            }
+            return keep;
+        }
+        let (text, back) = match self.play.as_ref().and_then(|p| p.guide.outlook.as_ref()) {
+            Some(Outlook::Rescue(x)) => (format!("There are no plays left here, but this deal can still be won from {} back.", moves_word(x.back)), Some(x.back)),
+            Some(Outlook::Lost { proven: true, .. }) => ("There are no plays left, and this deal can't be won from any point. Restart it or deal a fresh one.".to_string(), None),
+            Some(Outlook::Lost { .. }) => ("There are no plays left, and the Solver found no way to win this deal. Restart it or deal a fresh one.".to_string(), None),
+            Some(Outlook::Good) => ("There is still a way to win from here. Let the Solver show you.".to_string(), None),
+            None => ("There are no plays left here. Finding the last point this deal can still be won from…".to_string(), None),
+        };
+        self.ui.text_wrap(&text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+        let bw = (r.w - 10.0) / 2.0;
+        let mut by = r.y + r.h - 46.0 * 4.0 - 30.0;
+        match back {
+            Some(n) => {
+                if self.ui.button(Rect::new(r.x, by, r.w, 46.0), &format!("Go back {}", moves_word(n)), Some(Icon::Undo), Style::Gold) {
+                    *act = Some(Act::Rescue(false));
+                    keep = false;
+                }
+                if self.ui.button(Rect::new(r.x, by + 56.0, r.w, 46.0), "Go back and show me how", Some(Icon::Key), Style::Glass) {
+                    *act = Some(Act::Rescue(true));
+                    keep = false;
+                }
+            }
+            None => {
+                let good = matches!(self.play.as_ref().and_then(|p| p.guide.outlook.as_ref()), Some(Outlook::Good));
+                if good && self.ui.button(Rect::new(r.x, by, r.w, 46.0), "Show me", Some(Icon::Key), Style::Gold) {
+                    if !self.prog.settings.k_solver {
+                        *act = Some(Act::ToggleSolver);
+                    }
+                    keep = false;
+                }
+            }
+        }
+        by += 112.0;
+        let can_undo = self.play.as_ref().is_some_and(|p| !p.history.is_empty());
+        if can_undo && self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Glass) {
+            *act = Some(Act::Undo);
+            keep = false;
+        }
+        if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
+            *act = Some(Act::Restart);
+        }
+        by += 56.0;
+        if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
+            *act = Some(Act::Home);
+        }
+        if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Glass) {
+            let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
+            // no moves are left, so there is nothing to lose: no need to ask
+            *act = Some(Act::PlayNow(k, self.prog.difficulty(k)));
+        }
+        keep
+    }
+
+    /// The Solver's warning before it takes any moves back.
+    fn rescue_body(&mut self, act: &mut Option<Act>) -> bool {
+        let Some(p) = &self.play else { return false };
+        let (title, text, first, second) = match &p.guide.outlook {
+            Some(Outlook::Rescue(x)) => {
+                let n = moves_word(x.back);
+                let what = if x.exact { "This position can't be won any more." } else { "The Solver can't find a way to win from here." };
+                (
+                    "Go back?",
+                    format!("{what} It still can from {n} back. The moves since then will be undone."),
+                    Some((format!("Go back {n}"), Icon::Undo, Act::Rescue(true))),
+                    None,
+                )
+            }
+            Some(Outlook::Lost { proven, .. }) => {
+                let k = p.kind();
+                (
+                    "No way to win",
+                    format!("{} The Solver can show the line that gets furthest, or you can deal a new game.", if *proven { "This deal can't be won, whatever is played." } else { "The Solver found no way to win this deal, even from the start." }),
+                    Some(("Deal a new game".to_string(), Icon::Add, Act::Play(k, self.prog.difficulty(k)))),
+                    Some(("Show the furthest line".to_string(), Icon::Key, Act::FollowFar)),
+                )
+            }
+            _ => return false,
+        };
+        let (r, close) = self.dialog(title, 460.0, if second.is_some() { 392.0 } else { 336.0 }, true);
+        self.ui.text_wrap(&text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+        let mut picked = None;
+        let bw = (r.w - 10.0) / 2.0;
+        let mut by = r.y + r.h - 46.0;
+        if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Keep playing", None, Style::Glass) || close {
+            picked = Some(Act::RescueLater);
+        }
+        if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Solver off", Some(Icon::Key), Style::Glass) {
+            picked = Some(Act::ToggleSolver);
+        }
+        for (row, gold) in [(second, false), (first, true)] {
+            if let Some((label, icon, a)) = row {
+                by -= 56.0;
+                if self.ui.button(Rect::new(r.x, by, r.w, 46.0), &label, Some(icon), if gold { Style::Gold } else { Style::Glass }) {
+                    picked = Some(a);
+                }
+            }
+        }
+        let keep = picked.is_none();
+        if !keep {
+            *act = picked;
+        }
+        keep
     }
 
     pub fn draw_modal(&mut self) {
@@ -683,40 +484,8 @@ impl App {
                 let (r, _) = self.dialog(title, 460.0, 430.0 + extra, false);
                 self.win_body(r, info, &mut act);
             }
-            Modal::Stuck => {
-                let (r, close) = self.dialog("No more moves", 460.0, 376.0, true);
-                keep &= !close;
-                self.ui.text_wrap("There are no plays left on this deal. Let the Solver take you back to where it can still be won, undo a few moves, restart, or deal a fresh game.", r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
-                let bw = (r.w - 10.0) / 2.0;
-                let by = r.y + r.h - 46.0 * 3.0 - 20.0;
-                // like "Use Solver" when stuck: rewinds to a winnable spot, then shows the golden path
-                if self.ui.button(Rect::new(r.x, by, r.w, 46.0), "Use Solver", Some(Icon::Key), Style::Gold) {
-                    if !self.prog.settings.k_solver {
-                        act = Some(Act::ToggleSolver);
-                    }
-                    self.solver_gen += 1;
-                    keep = false;
-                }
-                let by = by + 56.0;
-                let can_undo = self.play.as_ref().is_some_and(|p| !p.history.is_empty());
-                if can_undo && self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Glass) {
-                    act = Some(Act::Undo);
-                    keep = false;
-                }
-                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
-                    act = Some(Act::Restart);
-                }
-                let by = by + 56.0;
-                if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
-                    act = Some(Act::Home);
-                }
-                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Glass) {
-                    let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
-                    let d = self.prog.difficulty(k);
-                    // no moves are left, so there is nothing to lose: no need to ask
-                    act = Some(Act::PlayNow(k, d));
-                }
-            }
+            Modal::Stuck => keep &= self.stuck_body(&mut act),
+            Modal::Rescue => keep &= self.rescue_body(&mut act),
             Modal::ConfirmNew(choice) => {
                 let cur = match choice {
                     NewChoice::Play(..) => self.free_in_progress(),
@@ -887,8 +656,14 @@ impl App {
                 }
                 self.draft = Some(dr);
             }
+            Modal::Players { erase } => {
+                let mut e = *erase;
+                keep &= self.players_body(&mut e);
+                next = Some(Modal::Players { erase: e });
+            }
+            Modal::Naming { slot } => keep &= self.naming_body(*slot),
             Modal::Menu { in_game } => {
-                let (a, close) = self.side_menu(*in_game);
+                let (a, close) = self.more_sheet(*in_game);
                 keep &= !close;
                 if let Some(a) = a {
                     keep &= matches!(a, Act::ToggleSound | Act::Fullscreen);
@@ -907,118 +682,6 @@ impl App {
         }
     }
 
-    /// The side menu, laid out like the APK's home "burger" menu: a full-height panel
-    /// sliding in from the left with the player's level on top, then grouped rows:
-    /// the three games (round medallions), the daily features, then options.
-    fn side_menu(&mut self, in_game: bool) -> (Option<Act>, bool) {
-        let (sw, sh) = (self.ui.w, self.ui.h);
-        let t = ((self.now - self.modal_t) / 0.22).clamp(0.0, 1.0) as f32;
-        let e = 1.0 - (1.0 - t).powi(3);
-        self.ui.rect(0.0, 0.0, sw, sh, Color::new(0.0, 0.01, 0.05, 0.6 * e));
-        let pw = (sw * 0.86).min(360.0);
-        let px = -pw * (1.0 - e);
-        self.ui.shadow(px, -40.0, pw, sh + 80.0, 0.0, 0.7 * e);
-        self.ui.rrect_grad(px, 0.0, pw, sh, 0.0, rgba("#143a78", 1.0), rgba("#071631", 1.0));
-        self.ui.rect(px + pw - 1.0, 0.0, 1.0, sh, Color::new(1.0, 1.0, 1.0, 0.14));
-        let mut act = None;
-        let mut close = false;
-
-        // header: level medallion, level and title, close
-        let hh = if sh < 520.0 { 76.0 } else { 96.0 };
-        self.ui.rrect_grad(px, 0.0, pw, hh, 0.0, Color::new(1.0, 1.0, 1.0, 0.07), Color::new(1.0, 1.0, 1.0, 0.0));
-        let lv = self.prog.level();
-        let r = hh * 0.27;
-        self.level_orb(px + 20.0 + r, hh / 2.0, r, &lv, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
-        let tx = px + 20.0 + r * 2.0 + 14.0;
-        self.ui.text(&format!("Level {}", lv.level), tx, hh / 2.0 - 22.0, 20.0, Weight::Semi, GILT2);
-        self.ui.text(season::level_title(lv.level), tx, hh / 2.0 + 2.0, 15.0, Weight::Medium, MUTED);
-        if self.ui.button(Rect::new(px + pw - 52.0, hh / 2.0 - 19.0, 38.0, 38.0), "", Some(Icon::Close), Style::Ghost) {
-            close = true;
-        }
-        self.ui.rect(px, hh - 1.0, pw, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
-
-        // rows
-        enum Row {
-            Head(&'static str),
-            Item(Option<usize>, Icon, String, Act),
-        }
-        let d = self.today;
-        let sound = self.prog.settings.sound;
-        let mut rows = vec![];
-        if in_game {
-            rows.push(Row::Item(None, Icon::Grid, "Home".into(), Act::Home));
-        }
-        rows.push(Row::Head("GAMES"));
-        for (i, k) in [GameKind::Klondike, GameKind::Pyramid, GameKind::Tripeaks].into_iter().enumerate() {
-            let icon = [Icon::Suit(0), Icon::Pyramid, Icon::Peaks][i];
-            rows.push(Row::Item(Some(i), icon, k.name().into(), Act::Open(Modal::NewGame(k))));
-        }
-        rows.push(Row::Head("DAILY"));
-        rows.push(Row::Item(None, Icon::Calendar, "Daily challenges".into(), Act::Open(Modal::Calendar { y: d.y, m: d.m, sel: d })));
-        rows.push(Row::Item(None, Icon::Medal, "Victories".into(), Act::Open(Modal::Achievements { tab: 0 })));
-        rows.push(Row::Item(None, Icon::Chart, "Statistics".into(), Act::Open(Modal::Stats)));
-        rows.push(Row::Head("OPTIONS"));
-        rows.push(Row::Item(None, Icon::Gear, "Settings".into(), Act::Open(Modal::Settings { confirm_reset: false })));
-        rows.push(Row::Item(None, if sound { Icon::Sound } else { Icon::Mute }, if sound { "Sound: On" } else { "Sound: Off" }.into(), Act::ToggleSound));
-        rows.push(Row::Item(None, Icon::Expand, if self.fullscreen { "Leave full screen" } else { "Full screen" }.into(), Act::Fullscreen));
-        let rh = if sh < 520.0 { 44.0 } else if sh < 720.0 { 48.0 } else { 52.0 };
-        let head_h = if sh < 720.0 { 30.0 } else { 34.0 };
-        let foot = 34.0;
-        let content_h: f32 = rows.iter().map(|r| if matches!(r, Row::Head(_)) { head_h } else { rh }).sum::<f32>() + 10.0;
-        let area = Rect::new(px, hh, pw, sh - hh - foot);
-        self.scroll_area(area, content_h);
-        self.ui.clip(Some(area));
-        let mut y = hh + 4.0 - self.modal_scroll;
-        for row in rows {
-            match row {
-                Row::Head(h) => {
-                    self.ui.text(h, px + 22.0, y + head_h - 20.0, 12.0, Weight::Semi, Color::new(0.75, 0.82, 1.0, 0.55));
-                    y += head_h;
-                }
-                Row::Item(game, icon, label, a) => {
-                    let rr = Rect::new(px, y, pw - 1.0, rh);
-                    let hov = self.ui.hover(rr) && area.contains(self.ui.mouse);
-                    if hov {
-                        self.ui.hand = true;
-                        self.ui.rect(rr.x, rr.y, rr.w, rr.h, Color::new(0.45, 0.65, 1.0, 0.14));
-                        self.ui.rect(rr.x, rr.y + 6.0, 4.0, rr.h - 12.0, GILT2);
-                    }
-                    // round medallion with a gold rim, coloured like the game's tile
-                    let (cx, cy, mr) = (px + 22.0 + 17.0, y + rh / 2.0, 17.0);
-                    let (a1, a2) = match game {
-                        Some(i) => (rgba(TILE_COLORS[i].3, 1.0), rgba(TILE_COLORS[i].4, 1.0)),
-                        None => (rgba("#2e5fae", 1.0), rgba("#173a78", 1.0)),
-                    };
-                    self.ui.circle(cx, cy + 1.5, mr + 2.0, Color::new(0.0, 0.0, 0.0, 0.35));
-                    self.ui.circle(cx, cy, mr + 2.0, if game.is_some() { GILT } else { Color::new(1.0, 1.0, 1.0, 0.16) });
-                    self.ui.circle(cx, cy, mr, a2);
-                    self.ui.circle(cx, cy - 2.0, mr - 3.0, a1);
-                    self.ui.icon(icon, cx - 9.0, cy - 9.0, 18.0, if game.is_some() { WHITE } else { GILT2 });
-                    self.ui.text(&label, px + 72.0, y + (rh - 17.0 * 1.25) / 2.0, 17.0, Weight::Medium, TEXT);
-                    if !matches!(a, Act::ToggleSound | Act::Fullscreen) {
-                        self.ui.icon(Icon::ChevR, px + pw - 36.0, y + (rh - 18.0) / 2.0, 18.0, MUTED);
-                    }
-                    if self.ui.click(rr) && area.contains(self.ui.mouse) && (self.ui.mouse - self.ui.press_at).length() < 12.0 {
-                        act = Some(a);
-                    }
-                    y += rh;
-                }
-            }
-        }
-        self.ui.clip(None);
-        self.ui.rect(px, sh - foot, pw, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
-        let icon = self.logo_icon.clone();
-        self.ui.image(&icon, px + 20.0, sh - foot + 6.0, 22.0, 22.0);
-        self.ui.text(&format!("T&S Solitaire Trio {}", env!("CARGO_PKG_VERSION")), px + 50.0, sh - foot + 9.0, 12.0, Weight::Medium, Color::new(0.75, 0.82, 1.0, 0.45));
-
-        // tap outside the panel closes it
-        let panel = Rect::new(px, 0.0, pw, sh);
-        if self.ui.released && !panel.contains(self.ui.mouse) && !panel.contains(self.ui.press_at) && self.ui.press_id > self.modal_press {
-            close = true;
-        }
-        (act, close)
-    }
-
     fn scroll_area(&mut self, r: Rect, content_h: f32) {
         if self.ui.live() && self.ui.wheel != 0.0 && r.contains(self.ui.mouse) {
             self.modal_scroll -= self.ui.wheel.signum() * 60.0;
@@ -1030,8 +693,7 @@ impl App {
     }
 
     fn settings_body(&mut self, r: Rect, confirm: &mut bool, act: &mut Option<Act>) {
-        let content_h = 600.0 + 396.0 + self.updates_height(r.w);
-        self.scroll_area(r, content_h);
+        self.scroll_area(r, self.settings_h);
         self.ui.clip(Some(r));
         let mut y = r.y - self.modal_scroll;
         let x = r.x;
@@ -1063,7 +725,7 @@ impl App {
             self.ui.sounds_clicked = true;
         }
         y += 52.0;
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Auto-finish Klondike", "Send cards home once every card is face up", ac) {
+        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Offer Auto-complete", "Klondike: a button once the rest can play itself", ac) {
             self.prog.settings.auto_complete = !ac;
             changed = true;
         }
@@ -1072,11 +734,18 @@ impl App {
             self.prog.settings.reduce_motion = !rm;
             changed = true;
         }
+        y += 60.0;
+        let er = self.prog.settings.easy_read;
+        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Large, easy-read cards", "Much bigger numbers and suits", er) {
+            self.prog.settings.easy_read = !er;
+            self.dirty = true;
+            changed = true;
+        }
         y += 66.0;
         // Klondike options
         self.ui.text("Klondike options", x, y, 15.0, Weight::Semi, GILT2);
         y += 22.0;
-        self.ui.text("Draw and scoring start with your next deal. Solver hints keep the next move lit.", x, y, 12.0, Weight::Regular, MUTED);
+        self.ui.text("Draw and scoring start with your next deal. The Solver is for free play only.", x, y, 12.0, Weight::Regular, MUTED);
         y += 26.0;
         let ks = self.prog.settings.clone();
         let scoring_i = klondike::Scoring::ALL.iter().position(|&s| s == ks.k_scoring).unwrap_or(0);
@@ -1163,8 +832,14 @@ impl App {
         }
         y += 90.0;
         let fps = self.prog.settings.show_fps;
-        let key = if cfg!(target_os = "macos") { "Cmd+Shift+F" } else { "Ctrl+Shift+F" };
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Show frame rate", &format!("Frames per second in the corner ({key})"), fps) {
+        let hint = if cfg!(target_arch = "wasm32") {
+            "Frames per second in the corner"
+        } else if cfg!(target_os = "macos") {
+            "Frames per second in the corner (Cmd+Shift+F)"
+        } else {
+            "Frames per second in the corner (Ctrl+Shift+F)"
+        };
+        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Show frame rate", hint, fps) {
             self.prog.settings.show_fps = !fps;
             changed = true;
         }
@@ -1180,6 +855,7 @@ impl App {
                 *confirm = true;
             }
         }
+        self.settings_h = y + 40.0 + 12.0 + self.modal_scroll - r.y;
         self.ui.clip(None);
         if changed {
             self.persist();
@@ -1354,7 +1030,7 @@ impl App {
             self.ui.text(&d, tx, y + 37.0, 12.5, Weight::Regular, MUTED);
             let ly = y + rh - 26.0;
             if let Some(t) = when {
-                let date = chrono::DateTime::from_timestamp(t as i64, 0).map(|d| d.with_timezone(&chrono::Local).format("%b %-d, %Y").to_string()).unwrap_or_default();
+                let date = crate::web::local(t as i64).map(|d| d.format("%b %-d, %Y").to_string()).unwrap_or_default();
                 self.ui.icon(Icon::Check, tx, ly - 1.0, 15.0, GILT2);
                 self.ui.text(&format!("Earned {date}"), tx + 20.0, ly, 12.0, Weight::Medium, GILT2);
             } else if let Some((have, need)) = a.progress(&self.prog, today) {
@@ -1664,14 +1340,13 @@ impl App {
         out
     }
 
-    /// How tall the updates section is (so the Settings list scrolls far enough).
-    pub fn updates_height(&self, w: f32) -> f32 {
-        let bar = if matches!(self.updater.phase(), crate::update::Phase::Downloading { .. }) { 40.0 } else { 0.0 };
-        24.0 + 26.0 + self.updates_lines(w).iter().map(|l| l.1 + 8.0).sum::<f32>() + bar + 64.0
-    }
-
     /// Settings > Updates, drawn from `y`; returns the y below it.
+    /// The web version is always the newest, so there it's only the version number.
     fn updates_section(&mut self, x: f32, mut y: f32, w: f32) -> f32 {
+        if cfg!(target_arch = "wasm32") {
+            self.ui.text(&format!("Version {}", crate::update::CURRENT), x, y, 13.0, Weight::Regular, MUTED);
+            return y + 24.0;
+        }
         use crate::update::Phase;
         self.ui.text("Updates", x, y, 15.0, Weight::Semi, GILT2);
         y += 24.0;

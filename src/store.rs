@@ -6,6 +6,10 @@ use tstrio_core::Game;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Goes up when daily deals are picked differently: a saved daily from before is
+/// checked against today's deal.
+pub const DEAL_V: u32 = 1;
+
 /// The game in progress, kept so it can be resumed after closing the app.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Saved {
@@ -16,6 +20,12 @@ pub struct Saved {
     pub started: bool,
     #[serde(default)]
     pub initial: Option<Game>,
+    /// every move so far (see tstrio_core::record), empty in saves before 2.5
+    #[serde(default)]
+    pub moves: String,
+    /// how daily deals were picked when this was dealt (see DEAL_V)
+    #[serde(default)]
+    pub deal_v: u32,
     #[serde(default)]
     pub round: u32,
     #[serde(default)]
@@ -23,7 +33,9 @@ pub struct Saved {
     /// Pyramid / TriPeaks: boards in the set (0 in older saves = 1)
     #[serde(default)]
     pub boards: u8,
-    /// the solver showed moves in this deal (no rewards)
+    #[serde(default)]
+    pub hints: u32,
+    /// the Solver showed moves in this deal
     #[serde(default)]
     pub solver_used: bool,
     /// skill feats so far (skill awards)
@@ -82,23 +94,83 @@ fn dirs() -> (PathBuf, Option<PathBuf>) {
     (PathBuf::from("."), None)
 }
 
-fn file() -> PathBuf {
-    data_dir().join("progress.json")
+#[cfg(not(target_arch = "wasm32"))]
+fn file(slot: usize) -> PathBuf {
+    data_dir().join(name_of(slot) + ".json")
 }
 
-pub fn load() -> Progress {
-    let raw = std::fs::read_to_string(file()).ok();
+/// Up to this many people can play on one device, each with their own progress.
+pub const PLAYERS: usize = 3;
+
+/// Player 1 keeps the name progress had before there were players.
+fn name_of(slot: usize) -> String {
+    if slot == 0 { "progress".into() } else { format!("progress-{}", slot + 1) }
+}
+
+/// Who played last.
+pub fn last_player() -> usize {
+    let n = read_text("player").and_then(|t| t.trim().parse::<usize>().ok()).unwrap_or(1);
+    let slot = n.clamp(1, PLAYERS) - 1;
+    if exists(slot) { slot } else { 0 }
+}
+
+pub fn remember_player(slot: usize) {
+    write_text("player", &(slot + 1).to_string());
+}
+
+pub fn exists(slot: usize) -> bool {
+    read_text(&name_of(slot)).is_some()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_text(name: &str) -> Option<String> {
+    std::fs::read_to_string(data_dir().join(format!("{name}.json"))).ok()
+}
+
+/// Written beside it, then swapped in, so a crash never leaves a half-written file.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_text(name: &str, text: &str) {
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let tmp = dir.join(format!("{name}.json.tmp"));
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(format!("{name}.json")));
+    }
+}
+
+/// Erases a player's progress for good.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn remove(slot: usize) {
+    let _ = std::fs::remove_file(file(slot));
+}
+
+// Web: progress lives in the browser's storage for this site
+#[cfg(target_arch = "wasm32")]
+fn read_text(name: &str) -> Option<String> {
+    crate::web::storage_get(&format!("tstrio.{name}")).filter(|t| !t.is_empty())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_text(name: &str, text: &str) {
+    crate::web::storage_set(&format!("tstrio.{name}"), text);
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn remove(slot: usize) {
+    // (an empty entry counts as none)
+    write_text(&name_of(slot), "");
+}
+
+pub fn load(slot: usize) -> Progress {
+    let raw = read_text(&name_of(slot));
     let Some(mut p) = raw.as_deref().and_then(|s| serde_json::from_str::<Progress>(s).ok()) else {
         return Progress { system: tstrio_core::progress::SYSTEM, ..Default::default() };
     };
     if p.system < tstrio_core::progress::SYSTEM {
         // one-time reset to the new achievements and levels; keep a copy first
-        let backup = data_dir().join("progress-before-reset.json");
-        if !backup.exists() {
-            let _ = std::fs::write(&backup, raw.unwrap_or_default());
-        }
+        keep_backup(slot, raw.as_deref().unwrap_or_default());
         p.reset_if_old();
-        save(&p);
+        save(slot, &p);
     }
     // the card back once called "aurora" is now "trio"
     if p.settings.back == "aurora" {
@@ -111,15 +183,16 @@ pub fn load() -> Progress {
     p
 }
 
-pub fn save(p: &Progress) {
-    let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
+fn keep_backup(slot: usize, raw: &str) {
+    let name = name_of(slot) + "-before-reset";
+    if read_text(&name).is_none() {
+        write_text(&name, raw);
+    }
+}
+
+pub fn save(slot: usize, p: &Progress) {
     if let Ok(s) = serde_json::to_string(p) {
-        // write then rename, so a crash never leaves a half-written file
-        let tmp = dir.join("progress.json.tmp");
-        if std::fs::write(&tmp, s).is_ok() {
-            let _ = std::fs::rename(&tmp, file());
-        }
+        write_text(&name_of(slot), &s);
     }
 }
 

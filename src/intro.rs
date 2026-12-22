@@ -45,6 +45,21 @@ const BG_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10
 
 const GLOW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><radialGradient id="r" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F4D27A" stop-opacity="0.55"/><stop offset="0.4" stop-color="#E8B85A" stop-opacity="0.18"/><stop offset="1" stop-color="#E8B85A" stop-opacity="0"/></radialGradient></defs><rect width="100" height="100" fill="url(#r)"/></svg>"##;
 
+/// Every picture the intro draws, at the size it draws it (for the web build's
+/// prebuilt art; see art::prebuilt_list).
+pub fn art_list() -> Vec<(String, u32, u32)> {
+    let mut v = vec![
+        (BG_SVG.to_string(), 512, 512),
+        (GLOW_SVG.to_string(), 256, 256),
+        (shadow_svg().to_string(), 140 * 3, 178 * 3),
+        (mark_svg(), 856, 320),
+    ];
+    for i in 0..3 {
+        v.push((art::logo_card_svg(i), CARD_W, CARD_H));
+    }
+    v
+}
+
 impl Intro {
     pub fn new(now: f64, hold: bool) -> Intro {
         Intro {

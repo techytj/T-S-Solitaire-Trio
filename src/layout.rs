@@ -53,6 +53,8 @@ pub struct Geo {
     pub dy: f32,
     /// Klondike: Compact layout (tighter columns and fans)
     pub compact: bool,
+    /// easy-read cards: wider fans, so every number and suit shows in full
+    pub easy: bool,
     /// Klondike: stock on the right, foundations on the left
     pub mirror: bool,
 }
@@ -76,7 +78,7 @@ fn clamp(v: f32, a: f32, b: f32) -> f32 {
 }
 
 /// `compact` and `mirror` are the Klondike layout options (ignored by the other games).
-pub fn geometry(g: &Game, width: f32, height: f32, compact: bool, mirror: bool) -> Geo {
+pub fn geometry(g: &Game, width: f32, height: f32, compact: bool, mirror: bool, easy: bool) -> Geo {
     let pad = clamp(width * 0.014, 6.0, 18.0);
     match g {
         Game::Klondike(_) => {
@@ -86,7 +88,7 @@ pub fn geometry(g: &Game, width: f32, height: f32, compact: bool, mirror: bool) 
             let h = w * 1.4;
             let gap = w * gap_k;
             let x0 = (width - (7.0 * w + 6.0 * gap)) / 2.0;
-            Geo { w, h, gap, pad, width, height, x0, top_y: pad, tab_y: pad + h + gap * row_gap, compact, mirror, ..Default::default() }
+            Geo { w, h, gap, pad, width, height, x0, top_y: pad, tab_y: pad + h + gap * row_gap, compact, mirror, easy, ..Default::default() }
         }
         Game::Pyramid(_) => {
             let w = ((width - 2.0 * pad) / 7.75).min((height - 2.0 * pad) / (1.4 * 4.75)).min(128.0);
@@ -122,7 +124,7 @@ pub fn layout(game: &Game, g: &Geo) -> (Vec<CardPos>, Vec<Slot>) {
                 let o = (i.min(24)) as f32 * 0.12;
                 pos[c as usize] = CardPos { x: stock_x - o, y: g.top_y - o, z: 1 + i as i32, up: false, rot: 0.0 };
             }
-            let fan = if st.draw_count == 3 { w * if g.compact { 0.2 } else { 0.26 } } else { 0.0 };
+            let fan = if st.draw_count == 3 { w * if g.easy { 0.4 } else if g.compact { 0.2 } else { 0.26 } } else { 0.0 };
             // the waste fans away from the stock
             let fan = if g.mirror { -fan } else { fan };
             let n = st.waste.len();
@@ -143,9 +145,14 @@ pub fn layout(game: &Game, g: &Geo) -> (Vec<CardPos>, Vec<Slot>) {
                 let p = &st.tableau[i];
                 let x = g.col_x(i);
                 slots.push(Slot { x, y: g.tab_y, kind: SlotKind::Tab(i), icon: SlotIcon::Blank, label: String::new() });
-                let (mut down, mut up_off) = if g.compact { (h * 0.08, h * 0.22) } else { (h * 0.11, h * 0.27) };
+                let (mut down, mut up_off) = if g.easy { (h * 0.09, h * 0.33) } else if g.compact { (h * 0.08, h * if w < 66.0 { 0.29 } else { 0.22 }) } else if w < 66.0 { (h * 0.10, h * 0.33) } else { (h * 0.11, h * 0.27) };
                 let n_down = p.iter().filter(|&&c| !st.up[c as usize]).count() as f32;
                 let n_up = p.len() as f32 - n_down;
+                let need = n_down * down + (n_up - 1.0).max(0.0) * up_off;
+                if g.easy && need > avail - h && n_down > 0.0 {
+                    // the face-down cards close up first: what has to be read stays in view
+                    down = (down - (need - (avail - h)) / n_down).max(h * 0.035);
+                }
                 let need = n_down * down + (n_up - 1.0).max(0.0) * up_off;
                 if need > avail - h && need > 0.0 {
                     let s = ((avail - h) / need).max(0.2);

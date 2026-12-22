@@ -13,6 +13,11 @@
 | [Mesa](https://www.mesa3d.org/) via [mesa-dist-win](https://github.com/pal1000/mesa-dist-win) | Software OpenGL in the Windows installer, used only on PCs without a 3D graphics driver | MIT |
 | [NSIS](https://nsis.sourceforge.io/) | Builds the Windows installer only | zlib |
 
-The card faces, card backs, table felts, icons and sounds are original to this project.
-The card art is drawn as SVG in code and every sound is synthesized by the app,
-so there are no third-party image or audio files.
+The card faces, card backs, table felts and icons are original to this project.
+The card art is drawn as SVG in code, so there are no third-party image files. The bells,
+chimes and button sounds are synthesized by the app; the card sounds are recordings (below).
+
+## Card sounds
+
+The card sounds are cut from recordings in "Casino Audio" by Kenney (https://kenney.nl),
+released under CC0 1.0 (public domain).

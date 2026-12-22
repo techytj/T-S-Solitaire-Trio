@@ -91,6 +91,8 @@ pub struct Settings {
     pub k_solver: bool,
     /// the frame-rate counter (Settings, or Ctrl+Shift+F)
     pub show_fps: bool,
+    /// cards with much larger numbers and suits (easier to read)
+    pub easy_read: bool,
 }
 
 impl Default for Settings {
@@ -109,6 +111,7 @@ impl Default for Settings {
             k_right: false,
             k_solver: false,
             show_fps: false,
+            easy_read: false,
             difficulty: GameKind::ALL.iter().map(|&g| (g, Difficulty::Easy)).collect(),
             boards: BTreeMap::new(),
         }
@@ -161,6 +164,11 @@ pub struct Progress {
     /// date key -> game levels (Klondike, Pyramid, TriPeaks) that day's challenges
     /// and event were built for, fixed when the first of them is started.
     pub day_levels: BTreeMap<String, [u32; 3]>,
+    /// The player's name (empty = "Player 1", "Player 2" ...).
+    pub name: String,
+    /// What has been won without the Solver, counted by kind: "k:hard", "k:vegas",
+    /// "t:set3", "felt:ocean" ... (see `note_win`), for the victories.
+    pub marks: BTreeMap<String, u32>,
     /// Version of the achievement and level rules this file was made with.
     pub system: u32,
 }
@@ -321,6 +329,15 @@ pub struct Finish {
     pub round: u32,
     /// Klondike Draw 3
     pub draw3: bool,
+    /// Klondike scoring, and times the waste was turned over
+    pub scoring: crate::klondike::Scoring,
+    pub recycles: u32,
+    /// Pyramid / TriPeaks: boards in this set
+    pub boards: u8,
+    /// the Solver was on: the win counts, but not towards feats and modes
+    pub helped: bool,
+    /// hints asked for on this board
+    pub hints: u32,
     /// cards cleared so far (foundations / removed), for Card Challenges
     pub cleared: Vec<crate::cards::Card>,
 }
@@ -353,6 +370,86 @@ pub struct Achievement {
     pub desc: &'static str,
     pub points: u32,
     test: fn(&Progress, Option<&Finish>, Date) -> bool,
+}
+
+/// The game's letter in ids and marks.
+fn letter(g: GameKind) -> &'static str {
+    match g {
+        Klondike => "k",
+        Pyramid => "p",
+        Tripeaks => "t",
+    }
+}
+fn level_key(g: GameKind, d: Difficulty) -> String {
+    format!("{}:{}", letter(g), d.label().to_lowercase())
+}
+/// Levels of a game (Easy to Grandmaster) won at least once.
+fn levels_won(p: &Progress, g: GameKind) -> u32 {
+    Difficulty::RATED.iter().filter(|&&d| p.mark(&level_key(g, d)) > 0).count() as u32
+}
+fn at_level(p: &Progress, g: GameKind, d: Difficulty) -> bool {
+    p.mark(&level_key(g, d)) > 0
+}
+/// Different marks starting with `prefix`.
+fn kinds(p: &Progress, prefix: &str) -> u32 {
+    p.marks.keys().filter(|k| k.starts_with(prefix)).count() as u32
+}
+fn best_streak(p: &Progress, g: GameKind) -> u32 {
+    p.stats(g).best_streak
+}
+/// The latest days on which each game was won are all today.
+fn all_games_today(p: &Progress, today: Date) -> bool {
+    let day = today.days() as u32;
+    GameKind::ALL.iter().all(|&g| p.mark(&format!("last:{}", letter(g))) == day)
+}
+fn hours(p: &Progress) -> u32 {
+    (p.stats.values().map(|s| s.total_time).sum::<u64>() / 3600) as u32
+}
+/// Longest run of days in a row with a daily challenge completed.
+fn day_run(p: &Progress) -> u32 {
+    let mut days: Vec<i64> = p.challenges.iter().filter(|(_, d)| !d.is_empty()).filter_map(|(k, _)| Date::parse(k)).map(|d| d.days() as i64).collect();
+    days.sort_unstable();
+    let (mut best, mut run, mut last) = (0, 0, i64::MIN);
+    for d in days {
+        run = if d == last + 1 { run + 1 } else { 1 };
+        best = best.max(run);
+        last = d;
+    }
+    best
+}
+/// Easy and Medium challenges completed (experts are never given Easy ones).
+fn gentle(p: &Progress) -> u32 {
+    p.challenges_by_tier(crate::season::Tier::Easy) + p.challenges_by_tier(crate::season::Tier::Medium)
+}
+fn others_done(p: &Progress) -> u32 {
+    ACHIEVEMENTS.iter().filter(|a| a.id != "g_all" && p.achievements.contains_key(a.id)).count() as u32
+}
+
+impl Progress {
+    pub fn mark(&self, key: &str) -> u32 {
+        self.marks.get(key).copied().unwrap_or(0)
+    }
+    /// Remembers what kind of board was just cleared (not when the Solver was on).
+    pub fn note_win(&mut self, f: &Finish, today: Date) {
+        if !f.won || f.helped {
+            return;
+        }
+        let g = letter(f.game);
+        let mut keys = vec![level_key(f.game, f.difficulty), format!("felt:{}", self.settings.felt), format!("back:{}", self.settings.back)];
+        if f.game == Klondike {
+            keys.push(if f.draw3 { "k:draw3" } else { "k:draw1" }.into());
+            keys.push(format!("k:{:?}", f.scoring).to_lowercase());
+        } else if f.boards > 1 && f.round >= f.boards as u32 {
+            keys.push(format!("{g}:set{}", f.boards));
+        }
+        if !f.used_undo && f.hints == 0 {
+            keys.push(format!("pure:{g}"));
+        }
+        for k in keys {
+            *self.marks.entry(k).or_default() += 1;
+        }
+        self.marks.insert(format!("last:{g}"), today.days() as u32);
+    }
 }
 
 fn won(p: &Progress, g: GameKind) -> u32 {
@@ -409,7 +506,8 @@ impl Achievement {
             "p_win100" => (won(p, Pyramid), 100),
             "t_win10" => (won(p, Tripeaks), 10),
             "t_win100" => (won(p, Tripeaks), 100),
-            "c_easy50" => (p.challenges_by_tier(Tier::Easy), 50),
+            "c_easy50" => (gentle(p), 50),
+            "c_hard25" => (p.challenges_by_tier(Tier::Hard), 25),
             "c_med50" => (p.challenges_by_tier(Tier::Medium), 50),
             "c_exp50" => (p.challenges_by_tier(Tier::Expert), 50),
             "c_100" => (p.challenges_total(), 100),
@@ -420,6 +518,23 @@ impl Achievement {
             "e_10" => (p.event_trophies, 10),
             "g_lv10" => (p.level().level, 10),
             "g_lv25" => (p.level().level, 25),
+            "k_levels" => (levels_won(p, Klondike), 6),
+            "p_levels" => (levels_won(p, Pyramid), 6),
+            "t_levels" => (levels_won(p, Tripeaks), 6),
+            "k_draw3x10" => (p.mark("k:draw3"), 10),
+            "k_bank" => (p.vegas_bank.max(0) as u32, 500),
+            "k_streak3" => (best_streak(p, Klondike), 3),
+            "p_streak5" => (best_streak(p, Pyramid), 5),
+            "t_streak5" => (best_streak(p, Tripeaks), 5),
+            "c_week" => (day_run(p), 7),
+            "c_days10" => (p.perfect_days_total(), 10),
+            "g_trio" => (GameKind::ALL.iter().filter(|&&g| won(p, g) > 0).count() as u32, 3),
+            "g_pure" => (kinds(p, "pure:"), 3),
+            "g_felts" => (kinds(p, "felt:"), 5),
+            "g_backs" => (kinds(p, "back:"), 5),
+            "g_hours" => (hours(p), 10),
+            "g_all3lv10" => (GameKind::ALL.iter().filter(|&&g| p.game_level(g).level >= 10).count() as u32, 3),
+            "g_all" => (others_done(p), ACHIEVEMENTS.len() as u32 - 1),
             _ => return None,
         };
         Some((have.min(need), need))
@@ -445,6 +560,10 @@ impl Progress {
             done.keys().filter_map(move |&slot| day.get(slot as usize).cloned()).collect::<Vec<_>>()
         })
     }
+    /// Days with all three daily challenges completed.
+    pub fn perfect_days_total(&self) -> u32 {
+        self.challenges.values().filter(|d| d.len() >= crate::season::CHALLENGES_PER_DAY).count() as u32
+    }
     /// Days on which at least one event stage was finished.
     pub fn events_played(&self) -> u32 {
         self.events.values().filter(|&&s| s >= 1).count() as u32
@@ -461,6 +580,20 @@ pub static ACHIEVEMENTS: &[Achievement] = &[
     Achievement { id: "k_waste5", game: Some(Klondike), name: "Deep Dig", desc: "Use 5 or more cards from the waste pile before making another draw", points: 25, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.feats.best_waste_run >= 5) },
     Achievement { id: "k_draw3", game: Some(Klondike), name: "Three Card Trick", desc: "Win a game of Klondike Draw 3", points: 20, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && f.draw3) },
     Achievement { id: "k_hard", game: Some(Klondike), name: "High Roller", desc: "Win a Klondike game on Hard or harder", points: 25, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && f.difficulty.at_least(Difficulty::Hard)) },
+    Achievement { id: "k_medium", game: Some(Klondike), name: "Warming Up", desc: "Win a Klondike game on Medium", points: 15, test: |p, _, _| at_level(p, Klondike, Difficulty::Medium) },
+    Achievement { id: "k_expert", game: Some(Klondike), name: "Expert Hand", desc: "Win a Klondike game on Expert", points: 30, test: |p, _, _| at_level(p, Klondike, Difficulty::Expert) },
+    Achievement { id: "k_master", game: Some(Klondike), name: "Master Builder", desc: "Win a Klondike game on Master", points: 40, test: |p, _, _| at_level(p, Klondike, Difficulty::Master) },
+    Achievement { id: "k_grandmaster", game: Some(Klondike), name: "Grandmaster of Klondike", desc: "Win a Klondike game on Grandmaster", points: 50, test: |p, _, _| at_level(p, Klondike, Difficulty::Grandmaster) },
+    Achievement { id: "k_levels", game: Some(Klondike), name: "Every Rung", desc: "Win a Klondike game on every level from Easy to Grandmaster", points: 60, test: |p, _, _| levels_won(p, Klondike) >= 6 },
+    Achievement { id: "k_noundo", game: Some(Klondike), name: "No Regrets", desc: "Win a Klondike game without using Undo", points: 25, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && !f.used_undo) },
+    Achievement { id: "k_fast", game: Some(Klondike), name: "Quick Hands", desc: "Win a Klondike game in 4 minutes or less", points: 25, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && f.seconds <= 240) },
+    Achievement { id: "k_moves", game: Some(Klondike), name: "Straight Home", desc: "Win a Klondike game in 120 moves or fewer", points: 30, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && f.moves <= 120) },
+    Achievement { id: "k_onepass", game: Some(Klondike), name: "Once Is Enough", desc: "Win a Klondike game without turning the waste pile over", points: 40, test: |_, f, _| fin(f, Klondike).is_some_and(|f| f.won && f.recycles == 0) },
+    Achievement { id: "k_draw3x10", game: Some(Klondike), name: "Triple Threat", desc: "Win 10 games of Klondike Draw 3", points: 35, test: |p, _, _| p.mark("k:draw3") >= 10 },
+    Achievement { id: "k_vegas", game: Some(Klondike), name: "Beat the House", desc: "Win a Klondike game with Las Vegas scoring", points: 35, test: |p, _, _| p.mark("k:vegas") >= 1 },
+    Achievement { id: "k_cumul", game: Some(Klondike), name: "On a Roll", desc: "Win a Klondike game with Cumulative scoring", points: 30, test: |p, _, _| p.mark("k:cumulative") >= 1 },
+    Achievement { id: "k_bank", game: Some(Klondike), name: "High Society", desc: "Reach a Vegas bank of $500 with Cumulative scoring", points: 50, test: |p, _, _| p.vegas_bank >= 500 },
+    Achievement { id: "k_streak3", game: Some(Klondike), name: "Hot Streak", desc: "Win 3 Klondike games in a row", points: 25, test: |p, _, _| best_streak(p, Klondike) >= 3 },
     // Pyramid
     Achievement { id: "p_win10", game: Some(Pyramid), name: "Cornerstone", desc: "Clear 10 Pyramid boards", points: 15, test: |p, _, _| won(p, Pyramid) >= 10 },
     Achievement { id: "p_win100", game: Some(Pyramid), name: "Pharaoh", desc: "Clear 100 Pyramid boards", points: 50, test: |p, _, _| won(p, Pyramid) >= 100 },
@@ -469,6 +602,15 @@ pub static ACHIEVEMENTS: &[Achievement] = &[
     Achievement { id: "p_hard", game: Some(Pyramid), name: "Tomb Raider", desc: "Clear a Pyramid board on Hard or harder", points: 25, test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.won && f.difficulty.at_least(Difficulty::Hard)) },
     Achievement { id: "p_three", game: Some(Pyramid), name: "Dynasty", desc: "Clear 3 Pyramid boards in one game", points: 25, test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.won && f.round >= 3) },
     Achievement { id: "p_fast", game: Some(Pyramid), name: "Sandstorm", desc: "Clear a Pyramid board in 2 minutes or less", points: 20, test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.won && f.seconds <= 120) },
+    Achievement { id: "p_medium", game: Some(Pyramid), name: "Second Step", desc: "Clear a Pyramid board on Medium", points: 15, test: |p, _, _| at_level(p, Pyramid, Difficulty::Medium) },
+    Achievement { id: "p_expert", game: Some(Pyramid), name: "Tomb Expert", desc: "Clear a Pyramid board on Expert", points: 30, test: |p, _, _| at_level(p, Pyramid, Difficulty::Expert) },
+    Achievement { id: "p_master", game: Some(Pyramid), name: "Master Mason", desc: "Clear a Pyramid board on Master", points: 40, test: |p, _, _| at_level(p, Pyramid, Difficulty::Master) },
+    Achievement { id: "p_grandmaster", game: Some(Pyramid), name: "Grandmaster of Giza", desc: "Clear a Pyramid board on Grandmaster", points: 50, test: |p, _, _| at_level(p, Pyramid, Difficulty::Grandmaster) },
+    Achievement { id: "p_levels", game: Some(Pyramid), name: "Whole Dynasty", desc: "Clear a Pyramid board on every level from Easy to Grandmaster", points: 60, test: |p, _, _| levels_won(p, Pyramid) >= 6 },
+    Achievement { id: "p_noundo", game: Some(Pyramid), name: "Set in Stone", desc: "Clear a Pyramid board without using Undo", points: 20, test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.won && !f.used_undo) },
+    Achievement { id: "p_streak5", game: Some(Pyramid), name: "Unbroken Line", desc: "Clear 5 Pyramid boards in a row", points: 30, test: |p, _, _| best_streak(p, Pyramid) >= 5 },
+    Achievement { id: "p_set2", game: Some(Pyramid), name: "Twin Tombs", desc: "Clear a full game of 2 Pyramid boards", points: 20, test: |p, _, _| p.mark("p:set2") >= 1 },
+    Achievement { id: "p_onepass", game: Some(Pyramid), name: "One Way Through", desc: "Clear a Pyramid board on your first pass through the deck", points: 35, test: |_, f, _| fin(f, Pyramid).is_some_and(|f| f.won && f.pyramid_pass <= 1) },
     // TriPeaks
     Achievement { id: "t_win10", game: Some(Tripeaks), name: "Base Camp", desc: "Clear 10 TriPeaks boards", points: 15, test: |p, _, _| won(p, Tripeaks) >= 10 },
     Achievement { id: "t_win100", game: Some(Tripeaks), name: "Summit Seeker", desc: "Clear 100 TriPeaks boards", points: 50, test: |p, _, _| won(p, Tripeaks) >= 100 },
@@ -477,10 +619,20 @@ pub static ACHIEVEMENTS: &[Achievement] = &[
     Achievement { id: "t_hard", game: Some(Tripeaks), name: "Sheer Face", desc: "Clear a TriPeaks board on Hard or harder", points: 25, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.difficulty.at_least(Difficulty::Hard)) },
     Achievement { id: "t_three", game: Some(Tripeaks), name: "Range Runner", desc: "Clear 3 TriPeaks boards in one game", points: 25, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.round >= 3) },
     Achievement { id: "t_fast", game: Some(Tripeaks), name: "Rockslide", desc: "Clear a TriPeaks board in 90 seconds or less", points: 20, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.seconds <= 90) },
+    Achievement { id: "t_medium", game: Some(Tripeaks), name: "Foothills", desc: "Clear a TriPeaks board on Medium", points: 15, test: |p, _, _| at_level(p, Tripeaks, Difficulty::Medium) },
+    Achievement { id: "t_expert", game: Some(Tripeaks), name: "Expert Climber", desc: "Clear a TriPeaks board on Expert", points: 30, test: |p, _, _| at_level(p, Tripeaks, Difficulty::Expert) },
+    Achievement { id: "t_master", game: Some(Tripeaks), name: "Master of the Range", desc: "Clear a TriPeaks board on Master", points: 40, test: |p, _, _| at_level(p, Tripeaks, Difficulty::Master) },
+    Achievement { id: "t_grandmaster", game: Some(Tripeaks), name: "Grandmaster Summit", desc: "Clear a TriPeaks board on Grandmaster", points: 50, test: |p, _, _| at_level(p, Tripeaks, Difficulty::Grandmaster) },
+    Achievement { id: "t_levels", game: Some(Tripeaks), name: "Every Altitude", desc: "Clear a TriPeaks board on every level from Easy to Grandmaster", points: 60, test: |p, _, _| levels_won(p, Tripeaks) >= 6 },
+    Achievement { id: "t_noundo", game: Some(Tripeaks), name: "Sure Footed", desc: "Clear a TriPeaks board without using Undo", points: 20, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && !f.used_undo) },
+    Achievement { id: "t_streak5", game: Some(Tripeaks), name: "Ridge Run", desc: "Clear 5 TriPeaks boards in a row", points: 30, test: |p, _, _| best_streak(p, Tripeaks) >= 5 },
+    Achievement { id: "t_set2", game: Some(Tripeaks), name: "Double Header", desc: "Clear a full game of 2 TriPeaks boards", points: 20, test: |p, _, _| p.mark("t:set2") >= 1 },
+    Achievement { id: "t_stock", game: Some(Tripeaks), name: "Light Pack", desc: "Clear a TriPeaks board with 10 or more cards left in the stock", points: 35, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.won && f.stock_left >= 10) },
+    Achievement { id: "t_20", game: Some(Tripeaks), name: "Snowball", desc: "Take 20 cards off the board in a row without using the stock pile", points: 50, test: |_, f, _| fin(f, Tripeaks).is_some_and(|f| f.best_streak >= 20) },
     // Daily challenges
     Achievement { id: "c_first", game: None, name: "First Challenge", desc: "Complete a daily challenge", points: 10, test: |p, _, _| p.challenges_total() >= 1 },
     Achievement { id: "c_day", game: None, name: "Perfect Day", desc: "Complete all three daily challenges in one day", points: 20, test: |p, _, _| p.challenges.values().any(|d| d.len() >= crate::season::CHALLENGES_PER_DAY) },
-    Achievement { id: "c_easy50", game: None, name: "Easy Going", desc: "Complete 50 Easy challenges", points: 25, test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Easy) >= 50 },
+    Achievement { id: "c_easy50", game: None, name: "Easy Going", desc: "Complete 50 Easy or Medium challenges", points: 25, test: |p, _, _| gentle(p) >= 50 },
     Achievement { id: "c_med50", game: None, name: "Middle Ground", desc: "Complete 50 Medium challenges", points: 30, test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Medium) >= 50 },
     Achievement { id: "c_exp50", game: None, name: "Expert Mind", desc: "Complete 50 Expert challenges", points: 50, test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Expert) >= 50 },
     Achievement { id: "c_100", game: None, name: "Challenge Centurion", desc: "Complete 100 daily challenges", points: 40, test: |p, _, _| p.challenges_total() >= 100 },
@@ -491,23 +643,39 @@ pub static ACHIEVEMENTS: &[Achievement] = &[
     Achievement { id: "c_pfast", game: None, name: "Pyramid Blitz", desc: "Complete an Expert Pyramid challenge in under 5 minutes", points: 25, test: |_, f, _| expert_fast(f, Pyramid) },
     Achievement { id: "c_tfast", game: None, name: "TriPeaks Blitz", desc: "Complete an Expert TriPeaks challenge in under 5 minutes", points: 25, test: |_, f, _| expert_fast(f, Tripeaks) },
     Achievement { id: "c_gold", game: None, name: "Golden Month", desc: "Earn a gold monthly badge", points: 40, test: |p, _, _| p.any_gold_month() },
+    Achievement { id: "c_hard25", game: None, name: "Hard Won", desc: "Complete 25 Hard challenges", points: 35, test: |p, _, _| p.challenges_by_tier(crate::season::Tier::Hard) >= 25 },
+    Achievement { id: "c_week", game: None, name: "Seven Days", desc: "Complete a daily challenge 7 days in a row", points: 30, test: |p, _, _| day_run(p) >= 7 },
+    Achievement { id: "c_days10", game: None, name: "Ten Perfect Days", desc: "Complete all three daily challenges on 10 days", points: 40, test: |p, _, _| p.perfect_days_total() >= 10 },
     // Events
     Achievement { id: "e_first", game: None, name: "Event Finisher", desc: "Complete every stage of a daily event", points: 15, test: |p, _, _| p.event_trophies >= 1 },
     Achievement { id: "e_play10", game: None, name: "Regular", desc: "Play in 10 daily events", points: 20, test: |p, _, _| p.events_played() >= 10 },
     Achievement { id: "e_10", game: None, name: "Event Legend", desc: "Complete 10 daily events", points: 30, test: |p, _, _| p.event_trophies >= 10 },
     Achievement { id: "e_nsd", game: None, name: "Solitaire Day", desc: "Complete the daily event on National Solitaire Day (May 22)", points: 25, test: |p, _, _| p.events.iter().any(|(k, &s)| k.ends_with("-05-22") && s >= 3) },
+    Achievement { id: "e_stage", game: None, name: "Opening Act", desc: "Complete the first stage of a daily event", points: 10, test: |p, _, _| p.events_played() >= 1 },
     // Global
     Achievement { id: "g_lv10", game: None, name: "Rising Star", desc: "Reach level 10 in any game", points: 20, test: |p, _, _| p.level().level >= 10 },
     Achievement { id: "g_lv25", game: None, name: "Card Royalty", desc: "Reach level 25 in any game", points: 40, test: |p, _, _| p.level().level >= 25 },
+    Achievement { id: "g_trio", game: None, name: "The Trio", desc: "Win at all three games", points: 15, test: |p, _, _| GameKind::ALL.iter().all(|&g| won(p, g) > 0) },
+    Achievement { id: "g_trioday", game: None, name: "Hat Trick", desc: "Win at all three games on the same day", points: 25, test: |p, _, d| all_games_today(p, d) },
+    Achievement { id: "g_pure", game: None, name: "Pure Skill", desc: "Win at each game with no Undo, no hints and no Solver", points: 50, test: |p, _, _| kinds(p, "pure:") >= 3 },
+    Achievement { id: "g_random", game: None, name: "Luck of the Draw", desc: "Win a Random deal in any game", points: 25, test: |p, _, _| GameKind::ALL.iter().any(|&g| at_level(p, g, Difficulty::Random)) },
+    Achievement { id: "g_felts", game: None, name: "Table Hopper", desc: "Win on 5 different table colours", points: 20, test: |p, _, _| kinds(p, "felt:") >= 5 },
+    Achievement { id: "g_backs", game: None, name: "Dressed to Win", desc: "Win with 5 different card backs", points: 20, test: |p, _, _| kinds(p, "back:") >= 5 },
+    Achievement { id: "g_hours", game: None, name: "Card Table Regular", desc: "Play for 10 hours in all", points: 30, test: |p, _, _| hours(p) >= 10 },
+    Achievement { id: "g_all3lv10", game: None, name: "Well Rounded", desc: "Reach level 10 in all three games", points: 50, test: |p, _, _| GameKind::ALL.iter().all(|&g| p.game_level(g).level >= 10) },
+    Achievement { id: "g_all", game: None, name: "Trio Complete", desc: "Earn every other victory", points: 150, test: |p, _, _| others_done(p) >= ACHIEVEMENTS.len() as u32 - 1 },
 ];
 
 pub fn check_achievements(p: &mut Progress, f: Option<&Finish>, today: Date, now_secs: u64) -> Vec<&'static Achievement> {
+    if let Some(f) = f {
+        p.note_win(f, today);
+    }
+    // feats of one game only count without the Solver
+    let f = f.filter(|f| !f.helped);
     let mut out = vec![];
+    // ("Trio Complete" is last, so it sees the others)
     for a in ACHIEVEMENTS {
-        if p.achievements.contains_key(a.id) {
-            continue;
-        }
-        if (a.test)(p, f, today) {
+        if !p.achievements.contains_key(a.id) && (a.test)(p, f, today) {
             p.achievements.insert(a.id.to_string(), now_secs);
             out.push(a);
         }
@@ -525,6 +693,92 @@ mod tests {
         assert_eq!(Date::from_days(d.days()), d);
         assert_eq!(d.add_days(-6).key(), "2026-11-30");
         assert_eq!(Date { y: 2024, m: 2, d: 1 }.days_in_month(), 29);
-        assert_eq!(ACHIEVEMENTS.len(), 40);
+        assert_eq!(ACHIEVEMENTS.len(), 86);
+    }
+
+    fn board(game: GameKind) -> Finish {
+        Finish {
+            game,
+            won: true,
+            seconds: 80,
+            final_score: 900,
+            moves: 100,
+            difficulty: Difficulty::Easy,
+            used_undo: false,
+            pyramid_pass: 1,
+            best_streak: 21,
+            peaks_cleared: 3,
+            stock_left: 12,
+            score_before_bonus: 700,
+            feats: Default::default(),
+            challenge: None,
+            round: 1,
+            draw3: false,
+            scoring: Default::default(),
+            recycles: 0,
+            boards: 1,
+            helped: false,
+            hints: 0,
+            cleared: vec![],
+        }
+    }
+
+    #[test]
+    fn a_new_player_has_no_victories_and_ids_are_unique() {
+        let mut p = Progress::default();
+        let today = Date { y: 2026, m: 12, d: 6 };
+        assert!(check_achievements(&mut p, None, today, 1).is_empty());
+        let ids: std::collections::BTreeSet<_> = ACHIEVEMENTS.iter().map(|a| a.id).collect();
+        assert_eq!(ids.len(), ACHIEVEMENTS.len());
+        assert_eq!(ACHIEVEMENTS.last().unwrap().id, "g_all");
+    }
+
+    #[test]
+    fn the_solver_earns_no_feats_or_modes() {
+        let mut p = Progress::default();
+        let today = Date { y: 2026, m: 12, d: 6 };
+        let f = Finish { helped: true, difficulty: Difficulty::Grandmaster, ..board(GameKind::Klondike) };
+        assert!(check_achievements(&mut p, Some(&f), today, 1).is_empty());
+        assert!(p.marks.is_empty());
+    }
+
+    /// Someone who plays every part of the game earns every victory.
+    #[test]
+    fn every_victory_can_be_earned() {
+        use crate::klondike::Scoring;
+        use crate::season::Tier;
+        let today = Date { y: 2026, m: 12, d: 6 };
+        let mut p = Progress { vegas_bank: 600, event_trophies: 10, ..Default::default() };
+        let mut feats = crate::feats::Feats::default();
+        (feats.royal, feats.max_column, feats.best_waste_run, feats.best_waste_top_run, feats.best_stock_run) = (true, 7, 5, 3, 3);
+        for g in GameKind::ALL {
+            let s = p.stats.entry(g).or_default();
+            (s.won, s.best_streak, s.total_time) = (100, 5, 20_000);
+            p.game_xp.insert(g, 100_000_000);
+            for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+                p.settings.felt = format!("f{i}");
+                p.settings.back = format!("b{i}");
+                let boards = if g == GameKind::Klondike { 1 } else { 1 + (i % 3) as u8 };
+                for n in 0..10 {
+                    let scoring = [Scoring::Standard, Scoring::Vegas, Scoring::Cumulative][n % 3];
+                    let challenge = Some(Tier::Expert);
+                    let f = Finish { difficulty: d, boards, round: boards as u32, draw3: n % 2 == 0, scoring, challenge, feats: feats.clone(), ..board(g) };
+                    check_achievements(&mut p, Some(&f), today, 1);
+                }
+            }
+        }
+        let rec = DailyRecord { score: 1, seconds: 1 };
+        for i in 0..400 {
+            let key = Date { y: 2026, m: 1, d: 1 }.add_days(i).key();
+            p.challenges.insert(key.clone(), (0..3).map(|s| (s, rec.clone())).collect());
+            p.events.insert(key, 3);
+        }
+        check_achievements(&mut p, None, today, 1);
+        let left: Vec<_> = ACHIEVEMENTS.iter().map(|a| a.id).filter(|id| !p.achievements.contains_key(*id)).collect();
+        println!("left: {left:?}");
+        // the peak tips are tracked move by move (see feats)
+        assert!(left.iter().all(|id| ["t_tips", "g_all"].contains(id)), "can't be earned: {left:?}");
+        p.achievements.insert("t_tips".into(), 1);
+        assert_eq!(check_achievements(&mut p, None, today, 1).len(), 1);
     }
 }

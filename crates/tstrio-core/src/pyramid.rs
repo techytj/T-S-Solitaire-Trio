@@ -2,7 +2,6 @@
 
 use crate::cards::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 pub const ROWS: usize = 7;
 
@@ -346,7 +345,9 @@ fn move_score(m: &Move) -> f64 {
 pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
     struct Ctx {
         st: State,
-        seen: HashSet<(u32, usize, Vec<Card>, u32)>,
+        seen: crate::solver::seen::Seen,
+        /// bit per deck card (its place in the deal), to name a position in one number
+        place: [u8; 52],
         nodes: u32,
         budget: u32,
         path: Vec<Move>,
@@ -365,7 +366,10 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
                 mask |= 1 << p;
             }
         }
-        let key = (mask, cx.st.stock.len(), cx.st.waste.clone(), if cx.st.max_passes > 0 { cx.st.pass } else { 0 });
+        // the waste's cards in order: they always keep their deck order, so a set will do
+        let waste = cx.st.waste.iter().fold(0u32, |w, &c| w | 1 << cx.place[c as usize]);
+        let pass = if cx.st.max_passes > 0 { cx.st.pass.min(3) } else { 0 };
+        let key = mask as u64 | (waste as u64) << 28 | (cx.st.stock.len() as u64) << 52 | (pass as u64) << 57 | 1 << 63;
         if !cx.seen.insert(key) {
             return false;
         }
@@ -375,21 +379,48 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
             moves.push(Move::Draw);
         }
         for m in moves {
-            let snap = (cx.st.removed.clone(), cx.st.stock.clone(), cx.st.waste.clone(), cx.st.found.clone(), cx.st.pass, cx.st.score, cx.st.moves);
-            apply(&mut cx.st, &m);
+            let was = (cx.st.pass, cx.st.score, cx.st.moves);
+            let res = apply(&mut cx.st, &m);
             cx.path.push(m);
             if dfs(cx, depth + 1) {
                 return true;
             }
             cx.path.pop();
-            (cx.st.removed, cx.st.stock, cx.st.waste, cx.st.found, cx.st.pass, cx.st.score, cx.st.moves) = snap;
+            let back = |st: &mut State, r: Ref| {
+                let c = st.found.pop().unwrap();
+                match r {
+                    Ref::Pyr(p) => st.removed[p] = false,
+                    Ref::Waste => st.waste.push(c),
+                    Ref::Stock => st.stock.push(c),
+                }
+            };
+            match m {
+                Move::Draw if res.recycle => {
+                    cx.st.waste = std::mem::take(&mut cx.st.stock);
+                    cx.st.waste.reverse();
+                }
+                Move::Draw => {
+                    let c = cx.st.waste.pop().unwrap();
+                    cx.st.stock.push(c);
+                }
+                Move::King(a) => back(&mut cx.st, a),
+                Move::Pair(a, b) => {
+                    back(&mut cx.st, b);
+                    back(&mut cx.st, a);
+                }
+            }
+            (cx.st.pass, cx.st.score, cx.st.moves) = was;
             if cx.nodes > cx.budget {
                 return false;
             }
         }
         false
     }
-    let mut cx = Ctx { st: state.clone(), seen: HashSet::new(), nodes: 0, budget, path: vec![] };
+    let mut place = [0u8; 52];
+    for (i, &c) in state.waste.iter().chain(state.stock.iter().rev()).enumerate() {
+        place[c as usize] = i as u8;
+    }
+    let mut cx = Ctx { st: state.clone(), place, seen: Default::default(), nodes: 0, budget, path: vec![] };
     if dfs(&mut cx, 0) { Some(cx.path) } else { None }
 }
 

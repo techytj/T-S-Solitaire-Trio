@@ -2,7 +2,6 @@
 
 use crate::cards::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 
 pub fn draw_count(d: Difficulty) -> u8 {
     if d == Difficulty::Easy { 1 } else { 3 }
@@ -110,6 +109,8 @@ pub struct MoveResult {
     pub flipped: Vec<Card>,
     pub score_delta: i32,
     pub recycle: bool,
+    /// the foundation a card was sent to
+    pub home: Option<usize>,
 }
 
 pub fn deal(seed: u32, difficulty: Difficulty) -> State {
@@ -304,6 +305,7 @@ pub fn apply(st: &mut State, mv: &Move) -> MoveResult {
             match to {
                 To::Found => {
                     if let Some(&c) = cards.first() {
+                        res.home = Some(suit(c));
                         st.foundations[suit(c)].push(c);
                     }
                 }
@@ -365,6 +367,23 @@ pub fn auto_step(st: &State) -> Option<Move> {
         return Some(Move::Draw);
     }
     None
+}
+
+/// Auto-complete would win from here. (Every card being face up isn't enough: with
+/// three cards a draw or a limit on passes, a needed card can stay out of reach.)
+pub fn auto_wins(st: &State) -> bool {
+    if !can_auto_complete(st) {
+        return false;
+    }
+    let mut s = st.clone();
+    for _ in 0..600 {
+        let Some(m) = auto_step(&s) else { break };
+        apply(&mut s, &m);
+        if is_won(&s) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Best destination for a click / double-click on a card.
@@ -524,11 +543,68 @@ fn key_of(st: &State, k: &mut Vec<u8>) {
     }
 }
 
+/// `key_of` as one number (FNV-1a, then mixed).
+fn hash_of(st: &State, k: &mut Vec<u8>) -> u64 {
+    key_of(st, k);
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for part in k.chunks(8) {
+        let mut w = [0u8; 8];
+        w[..part.len()].copy_from_slice(part);
+        h = crate::solver::seen::mix(h ^ u64::from_le_bytes(w)).wrapping_add(part.len() as u64);
+    }
+    h
+}
+
+/// Takes back a move just made by `apply` (`drawn` = cards it turned over). The
+/// score and counters are the caller's to restore.
+fn unapply(st: &mut State, mv: &Move, res: &MoveResult, drawn: usize) {
+    match *mv {
+        Move::Draw if res.recycle => {
+            let mut s = std::mem::take(&mut st.stock);
+            s.reverse();
+            for &c in &s {
+                st.up[c as usize] = true;
+            }
+            st.waste = s;
+        }
+        Move::Draw => {
+            for _ in 0..drawn {
+                let c = st.waste.pop().unwrap();
+                st.up[c as usize] = false;
+                st.stock.push(c);
+            }
+        }
+        Move::Move { from, to } => {
+            for &c in &res.flipped {
+                st.up[c as usize] = false;
+            }
+            let n = drawn;
+            let at = |st: &mut State| match to {
+                To::Found => {
+                    // the card went to its suit's pile: the only one it can have come off
+                    let f = res.home.unwrap();
+                    vec![st.foundations[f].pop().unwrap()]
+                }
+                To::Tab(t) => {
+                    let k = st.tableau[t].len() - n;
+                    st.tableau[t].split_off(k)
+                }
+            };
+            let cards = at(st);
+            match from {
+                From::Waste => st.waste.extend(cards),
+                From::Found { i } => st.foundations[i].extend(cards),
+                From::Tab { i, .. } => st.tableau[i].extend(cards),
+            }
+        }
+    }
+}
+
 /// Returns a winning move list within `budget` search nodes, or None.
 pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
     struct Ctx {
         st: State,
-        seen: HashSet<Vec<u8>>,
+        seen: crate::solver::seen::Seen,
         nodes: u32,
         budget: u32,
         path: Vec<Move>,
@@ -563,8 +639,7 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
             return false;
         }
         let mut key = std::mem::take(&mut cx.key);
-        key_of(&cx.st, &mut key);
-        let fresh = cx.seen.insert(key.clone());
+        let fresh = cx.seen.insert(hash_of(&cx.st, &mut key));
         cx.key = key;
         if !fresh {
             return false;
@@ -578,14 +653,21 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
             moves.push(Move::Draw);
         }
         for m in moves {
-            let snap = (cx.st.stock.clone(), cx.st.waste.clone(), cx.st.foundations.clone(), cx.st.tableau.clone(), cx.st.up.clone(), cx.st.score, cx.st.moves, cx.st.recycles);
-            apply(&mut cx.st, &m);
+            let was = (cx.st.score, cx.st.moves, cx.st.recycles);
+            // how many cards this move carries or turns over, to put them back
+            let n = match m {
+                Move::Draw => (cx.st.draw_count as usize).min(cx.st.stock.len()),
+                Move::Move { from: From::Tab { i, idx }, .. } => cx.st.tableau[i].len() - idx,
+                _ => 1,
+            };
+            let res = apply(&mut cx.st, &m);
             cx.path.push(m);
             if dfs(cx, depth + 1) {
                 return true;
             }
             cx.path.pop();
-            (cx.st.stock, cx.st.waste, cx.st.foundations, cx.st.tableau, cx.st.up, cx.st.score, cx.st.moves, cx.st.recycles) = snap;
+            unapply(&mut cx.st, &m, &res, n);
+            (cx.st.score, cx.st.moves, cx.st.recycles) = was;
             if cx.nodes > cx.budget {
                 return false;
             }
@@ -594,14 +676,14 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
     }
     let mut st = state.clone();
     st.score = 0;
-    let mut cx = Ctx { st, seen: HashSet::new(), nodes: 0, budget, path: vec![], key: vec![] };
+    let mut cx = Ctx { st, seen: Default::default(), nodes: 0, budget, path: vec![], key: vec![] };
     if dfs(&mut cx, 0) { Some(cx.path) } else { None }
 }
 
 /// Every move that could matter from this position (pointless shuffles left out):
 /// draws, waste and tableau cards to the foundations or tableau, and foundation
 /// cards back down.
-fn all_moves(st: &State) -> Vec<Move> {
+pub(crate) fn all_moves(st: &State) -> Vec<Move> {
     let mut out = vec![];
     let mut push = |m: Move| {
         if is_legal(st, &m) {
@@ -653,11 +735,10 @@ pub fn is_stuck_within(state: &State, budget: u32) -> bool {
     let hidden = |s: &State| s.tableau.iter().flatten().filter(|&&c| !s.up[c as usize]).count();
     let found = |s: &State| s.foundations.iter().map(|f| f.len()).sum::<usize>();
     let (h0, f0) = (hidden(state), found(state));
-    let mut seen: HashSet<Vec<u8>> = HashSet::new();
+    let mut seen = crate::solver::seen::Seen::new();
     let mut key = vec![];
     let mut stack = vec![state.clone()];
-    key_of(state, &mut key);
-    seen.insert(key.clone());
+    seen.insert(hash_of(state, &mut key));
     let mut nodes = 0u32;
     while let Some(st) = stack.pop() {
         nodes += 1;
@@ -670,8 +751,7 @@ pub fn is_stuck_within(state: &State, budget: u32) -> bool {
             if hidden(&next) < h0 || found(&next) > f0 {
                 return false;
             }
-            key_of(&next, &mut key);
-            if seen.insert(key.clone()) {
+            if seen.insert(hash_of(&next, &mut key)) {
                 stack.push(next);
             }
         }

@@ -7,17 +7,20 @@
   <project_license>MIT</project_license>
   <launchable type="desktop-id">tstrio.desktop</launchable>
   <description>
-    <p>Three classic solitaire games with smooth animations, original card art and synthesised sound.</p>
+    <p>Three classic solitaire games with smooth animations, original card art and recorded card sounds.</p>
     <ul>
-      <li>Easy, Medium and Hard levels; Easy and Medium deals are always winnable</li>
-      <li>A daily event and five daily challenges from Easy to Grandmaster, with monthly badges</li>
-      <li>Player levels and XP earned from every win</li>
-      <li>42 achievements, statistics, undo, hints, restart and auto-finish</li>
+      <li>Winnable deals from Easy to Grandmaster, and a Solver that can guide you to a win</li>
+      <li>A daily event and three daily challenges, all proven to be winnable, with monthly badges</li>
+      <li>Up to three players, each with their own levels and progress</li>
+      <li>86 victories, statistics, undo, hints, restart, auto-complete and easy-read cards</li>
     </ul>
   </description>
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.0" date="2026-12-22">
+      <description><p>A new home screen, a Solver that can take you back to where a game can still be won, up to three players, 86 victories, easy-read cards, recorded card sounds, and richer textures and animation.</p></description>
+    </release>
     <release version="2.2.0" date="2026-12-09">
       <description><p>The program, packages and save folder are now named tstrio; existing saves and installs carry over. Hint and the Solver now follow the Vegas one-pass rule.</p></description>
     </release>

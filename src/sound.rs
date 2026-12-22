@@ -9,9 +9,10 @@ const RATE_F: f32 = RATE as f32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Sfx {
-    Flip,
+    /// a few takes of each, so no two cards sound quite alike
+    Flip(u8),
     Pick,
-    Place,
+    Place(u8),
     Slide,
     Deal,
     Shuffle,
@@ -21,6 +22,8 @@ pub enum Sfx {
     Select,
     Invalid,
     Undo,
+    /// going back many moves at once
+    Rewind,
     Hint,
     Button,
     Peak,
@@ -29,6 +32,8 @@ pub enum Sfx {
     Lose,
 }
 
+pub const TAKES: u8 = 4;
+
 impl Sfx {
     /// Clamp variant numbers to the ones rendered.
     pub fn norm(self) -> Sfx {
@@ -36,20 +41,21 @@ impl Sfx {
             Sfx::Foundation(n) => Sfx::Foundation(n.min(14)),
             Sfx::Pair(n) => Sfx::Pair(n.min(26)),
             Sfx::Streak(n) => Sfx::Streak(n.clamp(1, 19)),
+            Sfx::Flip(n) => Sfx::Flip(n % TAKES),
+            Sfx::Place(n) => Sfx::Place(n % TAKES),
             s => s,
         }
     }
     pub fn all() -> Vec<Sfx> {
         let mut v = vec![
-            Sfx::Flip,
             Sfx::Pick,
-            Sfx::Place,
             Sfx::Slide,
             Sfx::Deal,
             Sfx::Shuffle,
             Sfx::Select,
             Sfx::Invalid,
             Sfx::Undo,
+            Sfx::Rewind,
             Sfx::Hint,
             Sfx::Button,
             Sfx::Peak,
@@ -57,6 +63,7 @@ impl Sfx {
             Sfx::Win,
             Sfx::Lose,
         ];
+        v.extend((0..TAKES).flat_map(|n| [Sfx::Flip(n), Sfx::Place(n)]));
         v.extend((0..=14).map(Sfx::Foundation));
         v.extend((0..=26).map(Sfx::Pair));
         v.extend((1..=19).map(Sfx::Streak));
@@ -124,7 +131,41 @@ impl Default for Tone {
 struct Synth {
     dry: Vec<f32>,
     wet: Vec<f32>,
+    /// recorded cards: the middle and the sides, mixed in untouched at the end
+    real: Vec<(f32, f32)>,
     rng: Rng,
+}
+
+/// Real cards on a real table, recorded by Kenney (kenney.nl, CC0; see
+/// assets/cards/trim.py). Raw 16-bit stereo. The web build plays ready-made files
+/// instead, so it leaves these out.
+#[derive(Clone, Copy)]
+enum Card {
+    Slide(u8),
+    Place(u8),
+    Shove(u8),
+    TakeOut(u8),
+    Fan,
+}
+macro_rules! clip {
+    ($n:literal) => {{
+        #[cfg(not(target_arch = "wasm32"))]
+        let b: &'static [u8] = include_bytes!(concat!("../assets/cards/", $n, ".pcm"));
+        #[cfg(target_arch = "wasm32")]
+        let b: &'static [u8] = &[];
+        b
+    }};
+}
+impl Card {
+    fn pcm(self) -> &'static [u8] {
+        match self {
+            Card::Slide(n) => [clip!("card-slide-1"), clip!("card-slide-2"), clip!("card-slide-3"), clip!("card-slide-4"), clip!("card-slide-5"), clip!("card-slide-6"), clip!("card-slide-7"), clip!("card-slide-8")][n as usize % 8],
+            Card::Place(n) => [clip!("card-place-1"), clip!("card-place-2"), clip!("card-place-3"), clip!("card-place-4")][n as usize % 4],
+            Card::Shove(n) => [clip!("card-shove-1"), clip!("card-shove-2"), clip!("card-shove-3"), clip!("card-shove-4")][n as usize % 4],
+            Card::TakeOut(n) => [clip!("cards-pack-take-out-1"), clip!("cards-pack-take-out-2")][n as usize % 2],
+            Card::Fan => clip!("card-fan-1"),
+        }
+    }
 }
 
 /// Exponential attack/decay envelope like Web Audio's exponentialRampToValueAtTime.
@@ -141,7 +182,27 @@ fn env(t: f32, attack: f32, dur: f32, gain: f32) -> f32 {
 
 impl Synth {
     fn new(seed: u32) -> Synth {
-        Synth { dry: vec![], wet: vec![], rng: Rng(seed | 1) }
+        Synth { dry: vec![], wet: vec![], real: vec![], rng: Rng(seed | 1) }
+    }
+
+    /// Lays a recording in at `t`, played at `speed` (a touch either way keeps
+    /// repeats from sounding like copies).
+    fn card(&mut self, t: f32, c: Card, gain: f32, speed: f32) {
+        let b = c.pcm();
+        let at = |i: usize, side: usize| b.get(i * 4 + side * 2..i * 4 + side * 2 + 2).map_or(0.0, |v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0);
+        let from = (t.max(0.0) * RATE_F) as usize;
+        let n = (b.len() as f32 / 4.0 / speed) as usize;
+        self.ensure(from + n);
+        self.real.resize(self.real.len().max(from + n), (0.0, 0.0));
+        for i in 0..n {
+            let p = i as f32 * speed;
+            let (k, f) = (p as usize, p.fract());
+            let v = |s| (at(k, s) * (1.0 - f) + at(k + 1, s) * f) * gain;
+            let (l, r) = (v(0), v(1));
+            let o = &mut self.real[from + i];
+            o.0 += (l + r) / 2.0;
+            o.1 += (l - r) / 2.0;
+        }
     }
     fn ensure(&mut self, n: usize) {
         if self.dry.len() < n {
@@ -228,20 +289,6 @@ impl Synth {
         self.noise(t, Noise { freq: (freq * 3.0).min(9000.0), q: 1.6, dur: 0.012, gain: gain * 0.45, attack: 0.0005, wet: true, ..Default::default() });
     }
 
-    /// The edge of a card meeting the table: a crisp click and a papery burst.
-    fn snap(&mut self, t: f32, bright: f32, gain: f32) {
-        let b = bright * self.rng.range(0.9, 1.12);
-        self.noise(t, Noise { filt: Filt::High, freq: 3800.0 * b, q: 0.7, dur: 0.007, gain: gain * 0.7, attack: 0.0004, ..Default::default() });
-        self.noise(t + 0.0008, Noise { freq: 2100.0 * b, q: 0.65, dur: 0.05, gain, attack: 0.0008, ..Default::default() });
-        self.noise(t + 0.0008, Noise { freq: 5200.0 * b, q: 1.1, dur: 0.022, gain: gain * 0.3, attack: 0.0006, ..Default::default() });
-    }
-
-    /// A card landing on felt: a muffled body with a little low weight.
-    fn thud(&mut self, t: f32, gain: f32) {
-        self.noise(t, Noise { filt: Filt::Low, freq: 700.0, q: 0.7, dur: 0.075, gain, attack: 0.0015, ..Default::default() });
-        self.tone(t, Tone { freq: 135.0, dur: 0.07, gain: gain * 0.22, attack: 0.002, wet: false, glide: 0.7, ..Default::default() });
-    }
-
     /// A soft hall (Freeverb-style: eight damped combs then four all-passes,
     /// after a short pre-delay), a DC filter, gentle limiting and clean ends.
     fn finish(mut self) -> Vec<f32> {
@@ -314,74 +361,57 @@ fn note(step: i32, base: f32) -> f32 {
     base * 2f32.powf((oct * 12 + PENTA[step.rem_euclid(5) as usize]) as f32 / 12.0)
 }
 
-fn place(s: &mut Synth, t: f32) {
-    s.snap(t, 0.9, 0.26);
-    s.thud(t + 0.001, 0.42);
-}
-
-pub fn render(fx: Sfx) -> Vec<f32> {
+/// An effect as (middle, sides).
+pub fn render(fx: Sfx) -> (Vec<f32>, Vec<f32>) {
     let mut s = Synth::new(0x9e37_79b9 ^ (format!("{fx:?}").len() as u32 * 7919));
     let t = 0.0;
     match fx {
-        Sfx::Flip => {
-            // lifted by the corner, turned, laid down
-            s.noise(t, Noise { freq: 1600.0, q: 0.6, dur: 0.05, gain: 0.08, attack: 0.02, sweep: 2.0, ..Default::default() });
-            s.snap(t + 0.04, 1.15, 0.3);
-            s.thud(t + 0.041, 0.2);
+        Sfx::Flip(take) => {
+            s.card(t, Card::Slide([0, 4, 5, 2][take as usize % 4]), 0.42, [1.0, 1.03, 0.97, 1.0][take as usize % 4]);
         }
         Sfx::Pick => {
-            s.snap(t, 1.3, 0.11);
-            s.noise(t + 0.004, Noise { freq: 2600.0, q: 0.6, dur: 0.05, gain: 0.06, attack: 0.012, sweep: 1.6, ..Default::default() });
+            s.card(t, Card::Slide(1), 0.16, 1.08);
         }
-        Sfx::Place => place(&mut s, t),
+        Sfx::Place(take) => {
+            s.card(t, Card::Place(take), 0.55, 1.0);
+        }
         Sfx::Slide => {
-            // felt friction that brightens as the card speeds up, then it settles
-            s.noise(t, Noise { freq: 1100.0, q: 0.55, dur: 0.15, gain: 0.2, attack: 0.05, sweep: 2.4, ..Default::default() });
-            s.noise(t, Noise { filt: Filt::High, freq: 5000.0, q: 0.7, dur: 0.12, gain: 0.04, attack: 0.05, ..Default::default() });
-            s.snap(t + 0.13, 0.85, 0.12);
-            s.thud(t + 0.131, 0.2);
+            // the whole waste swept up and turned over
+            s.card(t, Card::TakeOut(0), 0.40, 1.0);
+            s.card(t + 0.30, Card::Place(2), 0.42, 0.95);
         }
         Sfx::Deal => {
-            for i in 0..28 {
-                let dt = s.rng.range(0.0, 0.006);
-                let b = s.rng.range(0.85, 1.2);
-                let at = t + i as f32 * 0.034 + dt;
-                s.snap(at, b, 0.15);
-                s.thud(at + 0.001, 0.12);
+            // card after card off the top of the deck, no two alike
+            for i in 0..28u8 {
+                let at = t + i as f32 * 0.034 + s.rng.range(0.0, 0.009);
+                let (g, k) = (s.rng.range(0.15, 0.25), s.rng.range(0.94, 1.08));
+                s.card(at, Card::Slide(i.wrapping_mul(5) + i / 8), g, k);
             }
+            s.card(t + 0.97, Card::Place(0), 0.34, 1.0);
         }
         Sfx::Shuffle => {
-            // a riffle: the two halves fall together, quickening as they go
-            for i in 0..52 {
-                let p = i as f32 / 52.0;
-                let at = t + 0.62 * p.powf(0.85) + s.rng.range(0.0, 0.004);
-                let g = 0.05 + 0.1 * (p * std::f32::consts::PI).sin();
-                let b = s.rng.range(0.9, 1.3) + p * 0.3;
-                s.snap(at, b, g);
-            }
-            s.noise(t, Noise { freq: 2400.0, q: 0.5, dur: 0.62, gain: 0.05, attack: 0.25, ..Default::default() });
-            // the bridge, then the deck is squared up
-            s.noise(t + 0.64, Noise { freq: 1500.0, q: 0.55, dur: 0.16, gain: 0.16, attack: 0.03, sweep: 0.5, ..Default::default() });
-            s.thud(t + 0.8, 0.38);
-            s.thud(t + 0.9, 0.24);
+            // riffled together, then squared up on the table
+            s.card(t, Card::Fan, 0.42, 1.05);
+            s.card(t + 0.66, Card::Shove(1), 0.30, 1.0);
+            s.card(t + 0.82, Card::Place(1), 0.40, 1.0);
         }
         Sfx::Foundation(n) => {
-            place(&mut s, t);
-            s.bell(t + 0.02, note((n as i32).min(14), 659.25), 0.07, 0.9);
+            s.card(t, Card::Place(n), 0.55, 1.0);
+            s.bell(t + 0.03, note((n as i32).min(14), 659.25), 0.032, 0.8);
         }
         Sfx::Pair(n) => {
-            s.snap(t, 1.1, 0.2);
-            s.bell(t + 0.01, note(n as i32, 587.33), 0.075, 0.8);
-            s.bell(t + 0.08, note(n as i32 + 2, 587.33), 0.065, 0.9);
+            // two cards swept off together
+            s.card(t, Card::Slide(n), 0.40, 1.0);
+            s.card(t + 0.06, Card::Slide(n + 3), 0.34, 0.97);
+            s.bell(t + 0.02, note(n as i32, 587.33), 0.034, 0.7);
+            s.bell(t + 0.09, note(n as i32 + 2, 587.33), 0.030, 0.8);
         }
         Sfx::Streak(n) => {
-            s.snap(t, 1.1, 0.2);
-            s.thud(t + 0.001, 0.12);
-            s.bell(t + 0.01, note((n as i32 - 1).min(18), 440.0), 0.11, 1.1);
+            s.card(t, Card::Place(n), 0.50, 1.02);
+            s.bell(t + 0.03, note((n as i32 - 1).min(18), 440.0), 0.050, 0.9);
         }
         Sfx::Select => {
-            s.bell(t, 1318.5, 0.035, 0.25);
-            s.noise(t, Noise { filt: Filt::High, freq: 5000.0, dur: 0.008, gain: 0.05, attack: 0.0005, ..Default::default() });
+            s.card(t, Card::Slide(1), 0.20, 1.0);
         }
         Sfx::Invalid => {
             // a soft, muted double knock
@@ -391,10 +421,20 @@ pub fn render(fx: Sfx) -> Vec<f32> {
                 s.noise(at, Noise { filt: Filt::Low, freq: 500.0, dur: 0.05, gain: 0.12, attack: 0.001, ..Default::default() });
             }
         }
+        Sfx::Rewind => {
+            // cards gathered back in, quicker and quicker, and the pack set down
+            let (mut at, mut gap) = (0.0, 0.080);
+            for i in 0..13u8 {
+                s.card(t + at, Card::Slide(i.wrapping_mul(3)), 0.16 + i as f32 * 0.008, 1.0 + i as f32 * 0.008);
+                at += gap;
+                gap *= 0.91;
+            }
+            s.card(t + at, Card::Shove(2), 0.30, 1.0);
+            s.card(t + at + 0.10, Card::Place(3), 0.50, 0.95);
+        }
         Sfx::Undo => {
-            // a reversed swish that settles with a light tap
-            s.noise(t, Noise { freq: 700.0, q: 0.6, dur: 0.16, gain: 0.2, attack: 0.11, sweep: 3.5, ..Default::default() });
-            s.snap(t + 0.14, 1.0, 0.09);
+            // slid back to where it was
+            s.card(t, Card::Shove(1), 0.32, 1.05);
         }
         Sfx::Hint => {
             s.bell(t, 1318.5, 0.045, 0.7);
@@ -440,7 +480,18 @@ pub fn render(fx: Sfx) -> Vec<f32> {
             pad(&mut s, t + 0.35, &[155.56, 196.0, 233.08], 1.3, 0.025);
         }
     }
-    s.finish()
+    let real = std::mem::take(&mut s.real);
+    let mut mid = s.finish();
+    let mut side = sides(&mid);
+    // (a recording may outlast the notes)
+    let n = mid.len().max(real.len());
+    mid.resize(n, 0.0);
+    side.resize(n, 0.0);
+    for (i, (m, d)) in real.into_iter().enumerate() {
+        mid[i] += m;
+        side[i] += d;
+    }
+    (mid, side)
 }
 
 /// A soft string-like chord: each note built from a few harmonics, with
@@ -455,29 +506,67 @@ fn pad(s: &mut Synth, t: f32, notes: &[f32], dur: f32, gain: f32) {
     }
 }
 
-/// 16-bit mono RIFF/WAVE bytes.
-pub fn wav(samples: &[f32]) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
+/// Room for the synthesised notes: the sound smeared through short all-pass
+/// filters, to be added to one ear and taken from the other. It opens up on
+/// headphones and tablets, and folds back to exactly the original in mono.
+fn sides(samples: &[f32]) -> Vec<f32> {
+    let mut side = samples.to_vec();
+    for d in [113usize, 337, 787] {
+        let mut buf = vec![0f32; d];
+        for (i, v) in side.iter_mut().enumerate() {
+            let b = buf[i % d];
+            let x = *v;
+            buf[i % d] = x + b * 0.6;
+            *v = b - x * 0.6;
+        }
+    }
+    // lows stay in the middle
+    let mut low = 0f32;
+    let end = samples.len();
+    let fade = ((0.004 * RATE_F) as usize).max(1);
+    for (i, v) in side.iter_mut().enumerate() {
+        low += (*v - low) * 0.06;
+        *v = (*v - low) * 0.34 * ((end - 1 - i) as f32 / fade as f32).min(1.0);
+    }
+    side
+}
+
+/// 16-bit stereo RIFF/WAVE bytes.
+pub fn wav((samples, side): &(Vec<f32>, Vec<f32>)) -> Vec<u8> {
+    let data_len = (samples.len() * 4) as u32;
     let mut b = Vec::with_capacity(44 + data_len as usize);
     b.extend_from_slice(b"RIFF");
     b.extend_from_slice(&(36 + data_len).to_le_bytes());
     b.extend_from_slice(b"WAVEfmt ");
     b.extend_from_slice(&16u32.to_le_bytes());
     b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&RATE.to_le_bytes());
-    b.extend_from_slice(&(RATE * 2).to_le_bytes());
     b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&RATE.to_le_bytes());
+    b.extend_from_slice(&(RATE * 4).to_le_bytes());
+    b.extend_from_slice(&4u16.to_le_bytes());
     b.extend_from_slice(&16u16.to_le_bytes());
     b.extend_from_slice(b"data");
     b.extend_from_slice(&data_len.to_le_bytes());
-    for v in samples {
-        b.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes());
+    for (m, s) in samples.iter().zip(side) {
+        for v in [m + s, m - s] {
+            b.extend_from_slice(&((v.clamp(-1.0, 1.0) * 32000.0) as i16).to_le_bytes());
+        }
     }
     b
 }
 
 /// Renders every effect (on a worker thread; it takes a moment in debug builds).
+/// The file name (no extension) of an effect in the web build's sfx/ folder.
+pub fn file_stem(fx: Sfx) -> String {
+    format!("{fx:?}").replace('(', "-").replace(')', "")
+}
+
+/// Effects short enough that the web build ships them as WAV, so they play with no
+/// MP3 start-up delay (the rest are MP3 to keep the download small).
+pub fn web_wav(fx: Sfx) -> bool {
+    matches!(fx, Sfx::Flip(_) | Sfx::Pick | Sfx::Place(_) | Sfx::Slide | Sfx::Invalid | Sfx::Undo | Sfx::Select | Sfx::Button)
+}
+
 pub fn render_all() -> HashMap<Sfx, Vec<u8>> {
     Sfx::all().into_iter().map(|f| (f, wav(&render(f)))).collect()
 }
@@ -491,7 +580,9 @@ mod tests {
     fn effects_are_clean() {
         let t0 = std::time::Instant::now();
         for fx in Sfx::all() {
-            let v = render(fx);
+            let (v, side) = render(fx);
+            assert_eq!(v.len(), side.len());
+            assert!(v.iter().zip(&side).all(|(m, s)| m.abs() + s.abs() <= 1.0), "{fx:?} clips in one ear");
             assert!(!v.is_empty(), "{fx:?} is empty");
             let peak = v.iter().fold(0f32, |m, x| m.max(x.abs()));
             assert!(peak > 0.01, "{fx:?} is silent ({peak})");
@@ -502,13 +593,29 @@ mod tests {
         assert!(t0.elapsed().as_secs_f32() < 20.0, "rendering took {:?}", t0.elapsed());
     }
 
+    /// Card sounds start at once (no lag after a tap) and last long enough to be heard.
+    #[test]
+    fn card_sounds_are_prompt() {
+        for fx in [Sfx::Flip(0), Sfx::Flip(1), Sfx::Flip(2), Sfx::Flip(3), Sfx::Pick, Sfx::Place(0), Sfx::Place(1), Sfx::Place(2), Sfx::Place(3), Sfx::Undo, Sfx::Select, Sfx::Foundation(5), Sfx::Pair(3), Sfx::Streak(4), Sfx::Slide, Sfx::Deal, Sfx::Shuffle, Sfx::Rewind] {
+            let (v, _) = render(fx);
+            let peak = v.iter().fold(0f32, |m, x| m.max(x.abs()));
+            let ms = |i: usize| i as f32 / RATE_F * 1000.0;
+            let on = ms(v.iter().position(|x| x.abs() > peak * 0.2).unwrap());
+            let rms = (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+            println!("{:14} peak {peak:.2} rms {rms:.3} heard at {on:4.0} ms, lasts {:5.0} ms", format!("{fx:?}"), ms(v.len()));
+            assert!(ms(v.len()) > 60.0, "{fx:?} is cut short");
+            assert!(on < 30.0 || matches!(fx, Sfx::Slide | Sfx::Shuffle | Sfx::Deal | Sfx::Rewind), "{fx:?} lags by {on} ms");
+        }
+    }
+
     /// Writes every effect as a WAV into $SFX_OUT for listening.
     #[test]
     #[ignore]
     fn export_sfx() {
         let dir = std::env::var("SFX_OUT").expect("SFX_OUT");
         for fx in Sfx::all() {
-            std::fs::write(format!("{dir}/{fx:?}.wav"), wav(&render(fx))).unwrap();
+            std::fs::write(format!("{dir}/{}.wav", file_stem(fx)), wav(&render(fx))).unwrap();
         }
     }
 }
+

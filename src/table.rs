@@ -19,6 +19,12 @@ fn save_png(path: &str) {
     img.export_png(path);
 }
 
+/// Foil flashes bright when it turns to the light and dark when it turns away.
+fn foil(c: Color, rot: f32) -> Color {
+    let l = (rot * 2.0 + 0.6).cos();
+    if l > 0.0 { lerp_c(c, WHITE, l.powi(4) * 0.8) } else { lerp_c(c, Color::new(0.1, 0.06, 0.0, 1.0), -l * 0.4) }
+}
+
 fn hint_pulse(t: f64) -> f32 {
     let t = t as f32;
     let fade = (1.0 - ((t - 1.3) / 0.4).max(0.0)).clamp(0.0, 1.0);
@@ -46,6 +52,7 @@ impl App {
             self.table_input();
             self.update_views();
             self.draw_table();
+            self.finish_button();
             self.hud();
         } else {
             self.ensure_cards();
@@ -69,11 +76,12 @@ impl App {
     fn draw_felt(&mut self) {
         let key = self.prog.settings.felt.clone();
         if self.felt.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.felt = Some((key.clone(), art::texture(&art::felt_svg(&key), 1024, 1024)));
+            self.felt = Some((key.clone(), art::texture(&art::felt_svg(&key), 512, 512)));
         }
         clear_background(BLACK);
         let (_, t) = self.felt.as_ref().unwrap();
-        draw_texture_ex(t, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(vec2(screen_width(), screen_height())), ..Default::default() });
+        draw_texture_ex(t, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(crate::ui::screen_px()), ..Default::default() });
+        self.ui.tile(&self.ui.mat.felt, Rect::new(0.0, 0.0, self.ui.w, self.ui.h), 400.0, WHITE);
     }
 
     fn keys(&mut self) {
@@ -108,6 +116,8 @@ impl App {
             self.undo();
         } else if is_key_pressed(KeyCode::H) {
             self.hint();
+        } else if is_key_pressed(KeyCode::A) {
+            self.finish_game();
         } else if is_key_pressed(KeyCode::N) {
             let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
             self.open_modal(Modal::NewGame(k));
@@ -199,7 +209,41 @@ impl App {
             .map(|i| i as u8)
     }
 
+    fn finish_rect(&self) -> Rect {
+        let k = if self.prog.settings.easy_read { 1.2 } else { 1.0 };
+        let (w, h) = (212.0 * k, 50.0 * k);
+        let y = self.ui.h - tool_bar_h(self.ui.w) - h - 14.0;
+        // in the middle, or to the side the columns leave free
+        let clear = |x: f32| self.views.iter().all(|v| v.target.x > x + w + 6.0 || v.target.x + self.geo.w < x - 6.0 || v.target.y + self.geo.h < y - 6.0);
+        let mid = (self.ui.w - w) / 2.0;
+        let x = [0.0, 0.5, -0.5, 1.0, -1.0].into_iter().map(|k| mid + k * (mid - 14.0).max(0.0)).find(|&x| clear(x)).unwrap_or(mid);
+        Rect::new(x, y, w, h)
+    }
+
+    /// Klondike with every card face up: says so once, and offers to play the rest.
+    fn finish_button(&mut self) {
+        if !self.can_finish() {
+            return;
+        }
+        let p = self.play.as_mut().unwrap();
+        if !p.finish_told && self.modal.is_none() {
+            p.finish_told = true;
+            self.toast(Icon::Play, "Every card is face up", "Tap Auto-complete to finish, or play on.", true, false);
+            self.sfx(Sfx::Hint);
+        }
+        let r = self.finish_rect();
+        let a = if self.prog.settings.reduce_motion { 0.8 } else { 0.55 + 0.35 * (self.now * 3.0).sin() as f32 };
+        self.ui.glow(r, r.h / 2.0, with_alpha(GILT2, a));
+        if self.ui.button(r, "Auto-complete", Some(Icon::Play), Style::Gold) {
+            self.finish_game();
+        }
+    }
+
     fn table_input(&mut self) {
+        // (the Auto-complete button takes its own clicks)
+        if self.drag.is_none() && self.finish_rect().contains(self.ui.mouse) && self.can_finish() {
+            return;
+        }
         if !self.ui.live() {
             return;
         }
@@ -322,28 +366,32 @@ impl App {
         let u = self.ui.u;
         let h = w * 1.4;
         let sx = (face * std::f32::consts::PI).cos().abs().max(0.02);
-        let tex = if face > 0.5 { &cs.faces[id as usize] } else { &cs.back };
+        let at = if face > 0.5 { cs.face_at(id as usize) } else { cs.back_at() };
         let cx = x + w / 2.0;
         let cy = y + h / 2.0 - lift;
-        let sw = w * 330.0 / 250.0 * sx;
-        let sh = h * 430.0 / 350.0;
-        let so = 1.0 + lift * 0.8;
+        // the higher the card, the wider, softer and further off its shadow
+        let grow = 1.0 + lift * 0.006;
+        let sw = w * 330.0 / 250.0 * sx * grow;
+        let sh = h * 430.0 / 350.0 * grow;
+        let so = 1.0 + lift * 1.15;
         draw_texture_ex(
-            &cs.shadow,
-            (cx - sw / 2.0) * u,
+            &cs.sheet,
+            (cx - sw / 2.0 + lift * 0.35) * u,
             (cy - sh / 2.0 + so) * u,
-            Color::new(1.0, 1.0, 1.0, alpha * (0.55 + lift * 0.04).min(0.9)),
-            DrawTextureParams { dest_size: Some(vec2(sw * u, sh * u)), rotation: rot.to_radians(), ..Default::default() },
+            Color::new(1.0, 1.0, 1.0, alpha * (0.66 - lift * 0.012).max(0.35)),
+            DrawTextureParams { dest_size: Some(vec2(sw * u, sh * u)), source: Some(cs.shadow_at()), rotation: rot.to_radians(), ..Default::default() },
         );
         let dw = w * sx;
         let snap = rot == 0.0 && sx > 0.999;
         let (px, py) = ((cx - dw / 2.0) * u, (cy - h / 2.0) * u);
+        // a card turning over darkens as it stands on edge
+        let l = 0.62 + 0.38 * sx;
         draw_texture_ex(
-            tex,
+            &cs.sheet,
             if snap { px.round() } else { px },
             if snap { py.round() } else { py },
-            Color::new(1.0, 1.0, 1.0, alpha),
-            DrawTextureParams { dest_size: Some(vec2(dw * u, h * u)), rotation: rot.to_radians(), ..Default::default() },
+            Color::new(l, l, l, alpha),
+            DrawTextureParams { dest_size: Some(vec2(dw * u, h * u)), source: Some(at), rotation: rot.to_radians(), ..Default::default() },
         );
     }
 
@@ -466,8 +514,9 @@ impl App {
                 self.ui.rrect_line(x, y, g.w, g.h, r, 2.0, rgba("#7fe0c0", 0.55));
                 continue;
             }
-            self.ui.rrect(x, y, g.w, g.h, r, Color::new(0.0, 0.0, 0.0, 0.16));
-            self.ui.rrect_line(x, y, g.w, g.h, r, 1.5, Color::new(1.0, 1.0, 1.0, 0.16));
+            self.ui.rrect_grad(x, y, g.w, g.h, r, Color::new(0.0, 0.0, 0.0, 0.34), Color::new(0.0, 0.0, 0.0, 0.12));
+            self.ui.rrect_line(x, y + 1.0, g.w, g.h, r, 1.0, Color::new(1.0, 1.0, 1.0, 0.13));
+            self.ui.rrect_line(x, y, g.w, g.h, r, 1.5, rgba("#e8c877", 0.34));
             let isz = g.w * 0.36;
             match (s.kind, s.icon) {
                 (SlotKind::Stock, SlotIcon::Recycle) => self.ui.icon(Icon::Recycle, x + (g.w - isz) / 2.0, y + (g.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, 0.42)),
@@ -483,13 +532,26 @@ impl App {
                 self.ui.text_c(&s.label, x + g.w / 2.0, y + g.h + 6.0, fs, Weight::Medium, Color::new(1.0, 1.0, 1.0, 0.72));
             }
         }
-        let hold = p.hint_hold && self.prog.settings.k_solver;
-        let hint_a = if hold { Some(hint_pulse((self.now - p.hint_t) % 1.2)) } else if self.now - p.hint_t < 1.7 { Some(hint_pulse(self.now - p.hint_t)) } else { None };
+        let mut marks: Vec<Rect> = vec![];
+        let hold = p.hint_hold;
+        // easy-read cards: a bolder marker that breathes slowly, never fades low, and
+        // stays longer after a Hint
+        let easy = self.prog.settings.easy_read;
+        let mark = (g.w * 0.075).clamp(4.5, 10.0);
+        let hint_a = if easy {
+            let t = self.now - p.hint_t;
+            let a = if self.prog.settings.reduce_motion { 1.0 } else { 0.5 + 0.5 * (t * 3.6).cos() as f32 };
+            (hold || t < 5.0).then_some(a)
+        } else if hold { Some(hint_pulse((self.now - p.hint_t) % 1.2)) } else if self.now - p.hint_t < 1.7 { Some(hint_pulse(self.now - p.hint_t)) } else { None };
         if let (true, Some(a)) = (p.hint_stock, hint_a) {
             if let Some(s) = slots.iter().find(|s| s.kind == SlotKind::DrawButton) {
                 let b = self.draw_button_rect(s);
-                self.ui.rrect_line(b.x - 4.0, b.y - 4.0, b.w + 8.0, b.h + 8.0, b.w * 0.12 + 4.0, 3.0, with_alpha(GILT2, a));
-            } else if let Some(s) = slots.iter().find(|s| s.kind == SlotKind::Stock) {
+                if easy {
+                    self.ui.beacon(b, b.w * 0.12, mark, a);
+                } else {
+                    self.ui.rrect_line(b.x - 4.0, b.y - 4.0, b.w + 8.0, b.h + 8.0, b.w * 0.12 + 4.0, 3.0, with_alpha(GILT2, a));
+                }
+            } else if let Some(s) = slots.iter().find(|s| s.kind == SlotKind::Stock && !easy) {
                 self.ui.rrect_line(s.x - 4.0, s.y + ty - 4.0, g.w + 8.0, g.h + 8.0, r + 4.0, 3.0, with_alpha(GILT2, a));
             }
         }
@@ -522,11 +584,22 @@ impl App {
                 let d = self.drag.as_ref().unwrap();
                 vis.x = d.start[k].x + d.delta.x;
                 vis.y = d.start[k].y + d.delta.y;
-                lift = 6.0;
+                lift = 11.0;
+            }
+            let mut size = 1.0;
+            if let (Some(a), false) = (v.anim, self.prog.settings.reduce_motion) {
+                let t = (((self.now - a.t0) / a.dur) as f32).clamp(0.0, 1.0);
+                let (dx, dy) = (a.to.x - a.from.x, a.to.y - a.from.y);
+                let arc = (t * std::f32::consts::PI).sin();
+                lift = arc * (dx.hypot(dy) * 0.07).min(16.0);
+                size += arc * 0.045;
+                if !celebrating {
+                    vis.rot += arc * (dx * 0.018).clamp(-5.0, 5.0);
+                }
             }
             let selected = p.sel.is_some_and(|(sid, _)| sid as usize == i);
             if selected {
-                lift = 5.0;
+                lift = 7.0;
             }
             if let Some((sid, t0)) = p.shake {
                 if sid as usize == i && self.now - t0 < 0.4 {
@@ -534,14 +607,35 @@ impl App {
                     vis.x += (t * 28.0).sin() * 5.0 * (1.0 - t);
                 }
             }
-            self.draw_card_tex(i as u8, vis.x, vis.y, g.w, vis.rot, vis.face, lift, 1.0);
+            let grow = (size - 1.0) * 0.5;
+            self.draw_card_tex(i as u8, vis.x - g.w * grow, vis.y - g.h * grow, g.w * size, vis.rot, vis.face, lift, 1.0);
             let settled = v.anim.is_none() && !celebrating;
-            if selected {
-                self.ui.rrect_line(vis.x - 3.0, vis.y - lift - 3.0, g.w + 6.0, g.h + 6.0, r + 3.0, 3.0, GILT2);
+            let hinted = settled && p.hint_ids.contains(&(i as u8)) && hint_a.is_some();
+            if easy && hinted {
+                // (a run of cards gets one marker round the whole of it)
+                let c = Rect::new(vis.x, vis.y - if selected { lift } else { 0.0 }, g.w, g.h);
+                let run = matches!(p.game, Game::Klondike(_));
+                match marks.iter_mut().find(|m| run && (m.x - c.x).abs() < 1.0 && (m.y - c.y).abs() < m.h) {
+                    Some(m) => *m = m.combine_with(c),
+                    None => marks.push(c),
+                }
+            } else if selected {
+                self.ui.glow(Rect::new(vis.x, vis.y - lift, g.w, g.h), r, GILT2);
             } else if let (true, Some(a)) = (settled && p.hint_ids.contains(&(i as u8)), hint_a) {
-                self.ui.rrect_line(vis.x - 3.0, vis.y - 3.0, g.w + 6.0, g.h + 6.0, r + 3.0, 3.0, with_alpha(GILT2, a));
+                self.ui.glow(Rect::new(vis.x, vis.y, g.w, g.h), r, with_alpha(GILT2, a));
             } else if settled && !p.finished && playable.contains(&(i as u8)) && vis.face > 0.5 {
                 self.ui.rrect_line(vis.x - 1.0, vis.y - 1.0, g.w + 2.0, g.h + 2.0, r + 1.0, 2.0, with_alpha(GILT, 0.5));
+            }
+        }
+        if let (true, Some(a)) = (easy && !celebrating, hint_a) {
+            if let Some(s) = slots.iter().find(|s| p.hint_slot == Some(s.kind)) {
+                marks.push(Rect::new(s.x, s.y + ty, g.w, g.h));
+            }
+            if let (true, Some(s)) = (p.hint_stock && !slots.iter().any(|s| s.kind == SlotKind::DrawButton), slots.iter().find(|s| s.kind == SlotKind::Stock)) {
+                marks.push(Rect::new(s.x, s.y + ty, g.w, g.h));
+            }
+            for m in marks {
+                self.ui.beacon(m, r, mark, a);
             }
         }
     }
@@ -557,20 +651,30 @@ impl App {
             if now < p.t0 {
                 continue;
             }
+            if let Some(end) = p.until {
+                p.vy += 120.0 * dt;
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                let a = ((end - now) / 0.45).clamp(0.0, 1.0) as f32;
+                draw_circle(p.x * u, p.y * u, p.w * 2.4 * u, with_alpha(p.color, a * 0.22));
+                draw_circle(p.x * u, p.y * u, p.w * 0.7 * u, with_alpha(p.color, a));
+                continue;
+            }
             p.vy += 260.0 * dt;
             p.vx *= 0.995;
             p.x += p.vx * dt + (now as f32 * 3.0 + p.rot).sin() * 0.6;
             p.y += p.vy * dt;
             p.rot += p.vr * dt;
             let squash = (p.rot * 2.0).cos().abs().max(0.2);
-            draw_rectangle_ex(p.x * u, p.y * u, p.w * u, p.h * squash * u, DrawRectangleParams { rotation: p.rot, color: p.color, offset: vec2(0.5, 0.5) });
+            draw_rectangle_ex(p.x * u, p.y * u, p.w * u, p.h * squash * u, DrawRectangleParams { rotation: p.rot, color: foil(p.color, p.rot), offset: vec2(0.5, 0.5) });
         }
-        self.confetti.retain(|p| p.y < h + 40.0);
+        self.confetti.retain(|p| p.y < h + 40.0 && p.until.is_none_or(|t| t > now));
     }
 
     fn draw_toasts(&mut self) {
         let now = self.now;
-        let mut y = if self.home || self.play.is_none() { 20.0 } else { self.table_y + 10.0 };
+        // (at the foot of the screen while a box is open, clear of its title)
+        let mut y = if self.modal.is_some() { self.ui.h - 70.0 - 66.0 * (self.toasts.len().max(1) - 1) as f32 } else if self.home || self.play.is_none() { 20.0 } else { self.table_y + 10.0 };
         let items: Vec<(String, String, Icon, bool, f32)> = self
             .toasts
             .iter()
@@ -634,8 +738,8 @@ impl App {
                         save_png(o);
                     }
                     let p = self.play.as_ref().unwrap();
-                    let cards_ok = self.cards.as_ref().is_some_and(|c| c.faces.len() == 52);
-                    let sounds = crate::sound::render(Sfx::Win).len();
+                    let cards_ok = self.cards.is_some();
+                    let sounds = crate::sound::render(Sfx::Win).0.len();
                     println!("selftest ok: dealt {} (seed {}), {} move(s), card art {}, {} samples of sound", p.kind().name(), p.game.seed(), p.game.moves(), if cards_ok { "ready" } else { "MISSING" }, sounds);
                     if !cards_ok || p.game.moves() == 0 || sounds == 0 {
                         self.exit_code = 1;
@@ -650,13 +754,22 @@ impl App {
                 _ => {}
             },
             Script::Shot { scene, out, step, t } => {
+                if std::env::var_os("TSTRIO_EASY").is_some() {
+                    self.prog.settings.easy_read = true;
+                }
+                if std::env::var("TSTRIO_SOLVER").is_ok() {
+                    self.prog.settings.k_solver = true;
+                }
+                if std::env::var_os("TSTRIO_DRAW3").is_some() {
+                    self.prog.settings.k_draw = 3;
+                }
                 let next = |s: &mut App, st: u32| s.script = Some(Script::Shot { scene: scene.clone(), out: out.clone(), step: st, t: now });
                 match step {
                     0 => {
                         let kind = match scene.as_str() {
                             "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -691,6 +804,20 @@ impl App {
                                     self.modal_scroll = 300.0;
                                 }
                                 "menu" => self.open_modal(Modal::Menu { in_game: false }),
+                                "home2" | "home3" => {
+                                    self.lobby_sel = if scene == "home2" { 1 } else { 2 };
+                                    self.lobby_pos = self.lobby_sel as f32;
+                                }
+                                "more" => self.open_modal(Modal::Menu { in_game: true }),
+                                "players" | "naming" => {
+                                    self.prog.name = "Alex".into();
+                                    self.others[1] = Some(tstrio_core::progress::Progress { name: "Sam".into(), xp: 9000, ..Default::default() });
+                                    self.open_players();
+                                    if scene == "naming" {
+                                        self.naming = "Jo".into();
+                                        self.open_modal(Modal::Naming { slot: 2 });
+                                    }
+                                }
                                 "stats" => self.open_modal(Modal::Stats),
                                 "achievements" => {
                                     // sample progress (scripted runs never save) to show earned achievements
@@ -699,6 +826,10 @@ impl App {
                                     }
                                     self.prog.stats.entry(GameKind::Klondike).or_default().won = 7;
                                     self.open_modal(Modal::Achievements { tab: 0 })
+                                }
+                                "daily" => {
+                                    let o = self.prog.challenges(&self.today.key())[0].clone();
+                                    self.start_objective(o);
                                 }
                                 "calendar" => {
                                     let d = self.today;
@@ -743,6 +874,29 @@ impl App {
                                         }
                                     }
                                 }
+                                // played to where Auto-complete is offered (-win: and pressed)
+                                "finish" | "finish-win" => {
+                                    use tstrio_core::solver::{quick, Aim, Found};
+                                    let g = self.play.as_ref().unwrap().game.clone();
+                                    if let Found::Win(line) = quick(&g, &g, Aim::WIN, 3_000_000) {
+                                        for m in line {
+                                            if self.can_finish() {
+                                                break;
+                                            }
+                                            self.do_move(m, true, false);
+                                        }
+                                    }
+                                    let p = self.play.as_ref().unwrap();
+                                    println!("finish: offered, playing by itself: {}, won: {}", p.auto, p.game.is_won());
+                                    // (TSTRIO_SEED: write the game out, to load it in a browser test)
+                                    self.persist();
+                                    if let Ok(f) = std::env::var("TSTRIO_SEED") {
+                                        let _ = std::fs::write(f, serde_json::to_string(&self.prog).unwrap_or_default());
+                                    }
+                                    if scene == "finish-win" {
+                                        self.finish_game();
+                                    }
+                                }
                                 "klondike-mid" => {
                                     for _ in 0..14 {
                                         let m = self.play.as_ref().unwrap().game.hint();
@@ -777,6 +931,21 @@ impl App {
                                 }
                                 "klondike-options" => self.prog.settings.k_solver = true,
                                 "stuck" => self.open_modal(Modal::Stuck),
+                                // blunder into a dead end, then let the Solver ask to go back
+                                "rescue" => {
+                                    for _ in 0..400 {
+                                        let p = self.play.as_ref().unwrap();
+                                        if p.game.is_stuck() || p.game.is_won() {
+                                            break;
+                                        }
+                                        let m = Move::K(klondike::Move::Draw);
+                                        let m = if p.moves.len() % 3 == 2 { p.game.hint().unwrap_or(m) } else { m };
+                                        if !self.do_move(m, true, true) {
+                                            break;
+                                        }
+                                    }
+                                    self.prog.settings.k_solver = true;
+                                }
                                 _ => {}
                             }
                         }

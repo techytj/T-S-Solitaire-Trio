@@ -757,6 +757,11 @@ mod tests {
             feats: Default::default(),
             challenge: None,
             round: 1,
+            scoring: Default::default(),
+            recycles: 0,
+            boards: 1,
+            helped: false,
+            hints: 0,
             draw3: false,
             cleared: vec![],
         };
@@ -860,6 +865,11 @@ mod challenge_type_tests {
             feats: Default::default(),
             challenge: None,
             round: 1,
+            scoring: Default::default(),
+            recycles: 0,
+            boards: 1,
+            helped: false,
+            hints: 0,
             draw3: false,
             cleared: vec![],
         }

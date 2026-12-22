@@ -2,7 +2,6 @@
 
 use crate::cards::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 pub fn wraps(d: Difficulty) -> bool {
@@ -280,7 +279,7 @@ pub const RELAXED_SHARE: f64 = 0.5;
 pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
     struct Ctx {
         st: State,
-        seen: HashSet<(u32, usize, Option<Card>)>,
+        seen: crate::solver::seen::Seen,
         nodes: u32,
         budget: u32,
         path: Vec<Move>,
@@ -299,7 +298,7 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
                 mask |= 1 << p;
             }
         }
-        if !cx.seen.insert((mask, cx.st.stock.len(), cx.st.waste.last().copied())) {
+        if !cx.seen.insert(mask as u64 | (cx.st.stock.len() as u64) << 28 | (cx.st.waste.last().map_or(63, |&c| c) as u64) << 33 | 1 << 63) {
             return false;
         }
         let mut pl = playable(&cx.st);
@@ -309,20 +308,25 @@ pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
             moves.push(Move::Draw);
         }
         for mv in moves {
-            let snap = (cx.st.removed.clone(), cx.st.stock.clone(), cx.st.waste.clone(), cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves);
+            let was = (cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves);
             apply(&mut cx.st, &mv);
             cx.path.push(mv);
             if dfs(cx) {
                 return true;
             }
             cx.path.pop();
-            (cx.st.removed, cx.st.stock, cx.st.waste, cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves) = snap;
+            let c = cx.st.waste.pop().unwrap();
+            match mv {
+                Move::Draw => cx.st.stock.push(c),
+                Move::Play(p) => cx.st.removed[p] = false,
+            }
+            (cx.st.streak, cx.st.best_streak, cx.st.peaks_cleared, cx.st.score, cx.st.moves) = was;
             if cx.nodes > cx.budget {
                 return false;
             }
         }
         false
     }
-    let mut cx = Ctx { st: state.clone(), seen: HashSet::new(), nodes: 0, budget, path: vec![] };
+    let mut cx = Ctx { st: state.clone(), seen: Default::default(), nodes: 0, budget, path: vec![] };
     if dfs(&mut cx) { Some(cx.path) } else { None }
 }

@@ -1,0 +1,6 @@
+# Web build: the solvers recurse deeply and have no worker thread there, so give
+# the main stack room (desktop runs them on 64 MB threads).
+[target.wasm32-unknown-unknown]
+# (--allow-undefined: the JS side supplies the audio and tstrio_* functions)
+# (+simd128: 2-4x faster artwork drawing; Safari has had it since iOS 16.4)
+rustflags = ["-C", "link-arg=-zstack-size=33554432", "-C", "link-arg=--allow-undefined", "-C", "target-feature=+simd128"]

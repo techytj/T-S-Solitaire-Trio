@@ -39,6 +39,8 @@ pub struct Ui {
     pub w: f32,
     pub h: f32,
     fonts: [Font; 3],
+    /// felt, leather, walnut and brushed metal
+    pub mat: crate::tex::Materials,
     pub mouse: Vec2,
     pub delta: Vec2,
     pub pressed: bool,
@@ -90,6 +92,7 @@ impl Ui {
         };
         Ui {
             u: 1.0,
+            mat: crate::tex::Materials::new(),
             w: 800.0,
             h: 600.0,
             fonts: [load(art::FONT_REGULAR), load(art::FONT_MEDIUM), load(art::FONT_SEMIBOLD)],
@@ -111,10 +114,20 @@ impl Ui {
 
     pub fn begin(&mut self, modal_open: bool) {
         self.u = screen_dpi_scale().max(0.5);
-        self.w = screen_width() / self.u;
-        self.h = screen_height() / self.u;
+        let px = screen_px();
+        #[cfg(target_arch = "wasm32")]
+        set_camera(&Camera2D { target: px / 2.0, zoom: vec2(2.0 / px.x, 2.0 / px.y), ..Default::default() });
+        self.w = px.x / self.u;
+        self.h = px.y / self.u;
         let (mx, my) = mouse_position();
-        let m = vec2(mx, my) / self.u;
+        #[allow(unused_mut)]
+        let mut m = vec2(mx, my) * (px.x / screen_width()) / self.u;
+        // Web: a tap that doesn't move only presses the simulated mouse, it never moves
+        // it, so take the finger's own position (already in device pixels)
+        #[cfg(target_arch = "wasm32")]
+        if let Some(t) = touches().first() {
+            m = t.position / self.u;
+        }
         self.delta = m - self.mouse;
         self.mouse = m;
         self.pressed = is_mouse_button_pressed(MouseButton::Left);
@@ -193,6 +206,80 @@ impl Ui {
         draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
     }
 
+    /// Fills a rectangle with a square material tile repeated at `size` logical pixels.
+    pub fn tile(&self, tex: &Texture2D, r: Rect, size: f32, c: Color) {
+        let aspect = tex.height() / tex.width();
+        let (tw, th) = (size, size * aspect);
+        let mut m = Mesh { vertices: vec![], indices: vec![], texture: Some(tex.clone()) };
+        let mut y = 0.0;
+        while y < r.h {
+            let h = th.min(r.h - y);
+            let mut x = 0.0;
+            while x < r.w {
+                let w = tw.min(r.w - x);
+                let n = m.vertices.len() as u16;
+                for (a, b) in [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)] {
+                    m.vertices.push(Vertex::new((r.x + x + a) * self.u, (r.y + y + b) * self.u, 0.0, a / tw, b / th, c));
+                }
+                m.indices.extend_from_slice(&[n, n + 1, n + 2, n, n + 2, n + 3]);
+                x += tw;
+            }
+            y += th;
+        }
+        draw_mesh(&m);
+    }
+
+    /// Lays a material over a rounded rectangle (one tile, `size` wide, no repeat).
+    pub fn rrect_tex(&self, tex: &Texture2D, r: Rect, rad: f32, size: f32, c: Color) {
+        let size = size.max(r.w);
+        let size_h = (size * tex.height() / tex.width()).max(r.h);
+        let at = |p: Vec2| Vertex::new(p.x * self.u, p.y * self.u, 0.0, (p.x - r.x) / size, (p.y - r.y) / size_h, c);
+        let pts = self.rr_points(r.x, r.y, r.w, r.h, rad);
+        let mut vertices = vec![at(vec2(r.x + r.w / 2.0, r.y + r.h / 2.0))];
+        vertices.extend(pts.iter().map(|p| at(*p)));
+        let n = pts.len() as u16;
+        let indices = (0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]).collect();
+        draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });
+    }
+
+    /// A walnut rail with a lit gold edge along its bottom (or top).
+    pub fn rail(&self, r: Rect, edge_below: bool) {
+        self.tile(&self.mat.wood, r, 900.0, WHITE);
+        let (dark, clear) = (Color::new(0.0, 0.0, 0.0, 0.42), Color::new(0.0, 0.0, 0.0, 0.0));
+        let gloss = Color::new(1.0, 0.92, 0.78, 0.10);
+        self.rrect_grad(r.x, r.y, r.w, r.h * 0.5, 0.0, gloss, with_alpha(gloss, 0.0));
+        self.rrect_grad(r.x, r.y + r.h * 0.45, r.w, r.h * 0.55, 0.0, clear, dark);
+        let y = if edge_below { r.bottom() - 2.0 } else { r.y };
+        self.rrect_grad(r.x, y, r.w, 2.0, 0.0, rgba("#f3d58a", 1.0), rgba("#8d6420", 1.0));
+        // the shadow it throws on the table
+        let sh = Color::new(0.0, 0.0, 0.0, 0.38);
+        if edge_below {
+            self.rrect_grad(r.x, r.bottom(), r.w, 9.0, 0.0, sh, clear);
+        } else {
+            self.rrect_grad(r.x, r.y - 7.0, r.w, 7.0, 0.0, clear, sh);
+        }
+    }
+
+    /// A soft gold glow round a card-shaped rectangle.
+    pub fn glow(&self, r: Rect, rad: f32, c: Color) {
+        for (g, a) in [(7.0, 0.14), (5.0, 0.22), (3.5, 0.40)] {
+            self.rrect_line(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, rad + g, g, with_alpha(c, a));
+        }
+        self.rrect_line(r.x - 2.5, r.y - 2.5, r.w + 5.0, r.h + 5.0, rad + 2.5, 2.5, c);
+    }
+
+    /// A bold marker for the easy-read cards: a thick amber band edged in white and
+    /// near-black, so it stands out on white cards and on every felt. `a` breathes it.
+    pub fn beacon(&self, r: Rect, rad: f32, t: f32, a: f32) {
+        let ring = |g: f32, w: f32, c: Color| self.rrect_line(r.x - g, r.y - g, r.w + 2.0 * g, r.h + 2.0 * g, rad + g, w, c);
+        for (g, k) in [(3.2, 0.10), (2.5, 0.16), (1.9, 0.26)] {
+            ring(t * g, t * (g - 1.0), with_alpha(rgba("#ffd23c", 1.0), k * a));
+        }
+        ring(t + 2.0, 2.5, rgba("#2a1500", 0.9));
+        ring(t, t, lerp_c(rgba("#ff9a00", 1.0), rgba("#ffd21f", 1.0), a));
+        ring(1.5, 1.5, WHITE);
+    }
+
     pub fn rrect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
         self.rrect_grad(x, y, w, h, r, c, c);
     }
@@ -242,7 +329,9 @@ impl Ui {
     }
 
     pub fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
-        draw_circle(x * self.u, y * self.u, r * self.u, c);
+        // draw_circle has 20 sides, which shows on big or high-density circles
+        let r = r * self.u;
+        draw_poly(x * self.u, y * self.u, (r.sqrt() * 7.0).clamp(20.0, 120.0) as u8, r, 0.0, c);
     }
     pub fn rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color) {
         draw_rectangle(x * self.u, y * self.u, w * self.u, h * self.u, c);
@@ -329,9 +418,10 @@ impl Ui {
         let fg = match style {
             Style::Gold => {
                 self.shadow(r.x, y, r.w, r.h, rad, 0.25);
-                let (t, b) = if hov { (rgba("#ffe39a", 1.0), rgba("#e7b24a", 1.0)) } else { (rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0)) };
+                let (t, b) = if hov { (rgba("#ffebb6", 1.0), rgba("#e7b24a", 1.0)) } else { (rgba("#ffe49f", 1.0), rgba("#d9a441", 1.0)) };
                 self.rrect_grad(r.x, y, r.w, r.h, rad, t, b);
-                self.rrect_grad(r.x + 1.0, y + 1.0, r.w - 2.0, r.h * 0.45, rad, Color::new(1.0, 1.0, 1.0, 0.28), Color::new(1.0, 1.0, 1.0, 0.0));
+                self.rrect_tex(&self.mat.metal, Rect::new(r.x, y, r.w, r.h), rad, 256.0, Color::new(1.0, 1.0, 1.0, 0.75));
+                self.rrect_line(r.x, y, r.w, r.h, rad, 1.0, rgba("#fff3c9", 0.75));
                 INK
             }
             Style::Glass => {
@@ -447,4 +537,16 @@ pub fn fmt_num(n: i64) -> String {
     } else {
         out
     }
+}
+
+/// The drawing area in the units everything is drawn in. Desktop: macroquad's own
+/// screen size. Web: real device pixels (macroquad there reports CSS pixels, which
+/// would draw everything twice the size on an iPad's 2x screen); the camera set
+/// in `Ui::begin` maps them to the canvas so text and cards stay sharp.
+pub fn screen_px() -> Vec2 {
+    #[cfg(target_arch = "wasm32")]
+    let k = screen_dpi_scale();
+    #[cfg(not(target_arch = "wasm32"))]
+    let k = 1.0;
+    vec2(screen_width(), screen_height()) * k
 }

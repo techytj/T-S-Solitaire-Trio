@@ -6,7 +6,9 @@ pub mod feats;
 pub mod klondike;
 pub mod progress;
 pub mod pyramid;
+pub mod record;
 pub mod season;
+pub mod solver;
 pub mod tripeaks;
 
 pub use cards::{Card, Difficulty, GameKind};
@@ -111,6 +113,34 @@ impl Game {
                 (Game::Tripeaks(s), ok)
             }
         }
+    }
+    /// The deal for a daily challenge or event stage. These are played without the
+    /// Solver or hints, so the deal itself must be fair: under its level's rules the
+    /// goal is proven reachable, in the moves allowed, and in the time allowed at an
+    /// unhurried pace. Deals that can't be proven are passed over, never dealt.
+    pub fn new_for_goal(kind: GameKind, seed: u32, difficulty: Difficulty, target: &season::Target) -> (Game, bool) {
+        for i in 0..1_000u32 {
+            let (g, ok) = Game::new_winnable(kind, seed.wrapping_add(i.wrapping_mul(104_729)), difficulty);
+            if ok && g.goal_line(target).is_some() {
+                return (g, true);
+            }
+        }
+        Game::new_winnable(kind, seed, difficulty)
+    }
+    /// A line from here that reaches a challenge's goal within its limits.
+    pub fn goal_line(&self, target: &season::Target) -> Option<Vec<Move>> {
+        /// seconds a move for someone who has to think
+        const PACE: u32 = 2;
+        let aim = solver::Aim { polish: if target.time.is_some() { 60_000 } else { 0 }, ..solver::Aim::of(target, self.kind()) };
+        let fits = |l: &Vec<Move>| {
+            let n = l.len() as u32 * target.boards.unwrap_or(1).max(1) as u32;
+            target.time.is_none_or(|t| n * PACE <= t) && target.max_moves.is_none_or(|m| n <= m)
+        };
+        if let solver::Found::Win(l) = solver::quick(self, self, aim, 600_000) {
+            return Some(l).filter(fits);
+        }
+        // the obvious-move player's line proves a win too
+        if aim.win { self.solve(40_000).filter(fits) } else { None }
     }
     pub fn kind(&self) -> GameKind {
         match self {

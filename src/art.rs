@@ -167,6 +167,54 @@ pub fn face_svg(c: Card) -> String {
     )
 }
 
+/// Which drawing of the card faces to use.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Face {
+    Classic,
+    /// bigger index for small windows and phones
+    Small,
+    /// Settings > Large, easy-read cards
+    Easy,
+}
+
+impl Face {
+    pub fn svg(self, c: Card) -> String {
+        match self {
+            Face::Classic => face_svg(c),
+            Face::Small => face_svg_compact(c),
+            Face::Easy => face_svg_easy(c),
+        }
+    }
+}
+
+/// Large, easy-read faces: the number and suit fill the strip that shows when cards
+/// overlap, in plain strong colours, with one big suit (or letter panel) below.
+pub fn face_svg_easy(c: Card) -> String {
+    let (r, s, red) = (rank(c), SUIT_KEYS[suit(c)], is_red(c));
+    let fill = if red { "#c4001d" } else { "#05070c" };
+    let label = RANK_LABEL[r as usize];
+    let ten = label == "10";
+    let flat = |x: f32, y: f32, size: f32, fill: &str| {
+        format!(r#"<path transform="translate({} {}) scale({})" d="{}" fill="{fill}"/>"#, x - size / 2.0, y - size / 2.0, size / 100.0, suit_path(s))
+    };
+    let body = if r >= 11 {
+        format!(
+            r##"<rect x="36" y="134" width="178" height="190" rx="16" fill="{}"/><rect x="43" y="141" width="164" height="176" rx="11" fill="none" stroke="url(#g-gold)" stroke-width="4"/>{}"##,
+            if red { "url(#g-court-red)" } else { "url(#g-court-black)" },
+            flat(125.0, 230.0, 128.0, "url(#g-gold)")
+        )
+    } else {
+        flat(125.0, 230.0, 172.0, fill)
+    };
+    format!(
+        r##"<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg"><defs>{DEFS}</defs><rect x="1.5" y="1.5" width="247" height="347" rx="19" fill="#fffefb" stroke="#8f8878" stroke-width="3"/><text x="{}" y="105" font-family="Readex Pro" font-weight="600" font-size="{}" letter-spacing="{}" fill="{fill}" stroke="{fill}" stroke-width="3">{label}</text>{}{body}</svg>"##,
+        if ten { 6 } else { 16 },
+        if ten { 122 } else { 130 },
+        if ten { -12 } else { 0 },
+        flat(196.0, 62.0, 90.0, fill),
+    )
+}
+
 /// Oversized index for small cards, so they stay readable in a small window.
 pub fn face_svg_compact(c: Card) -> String {
     let (r, s, red) = (rank(c), SUIT_KEYS[suit(c)], is_red(c));
@@ -233,10 +281,9 @@ pub fn back_svg(key: &str) -> String {
 
 /// The felt: a soft radial light falling on the table, plus a vignette.
 pub fn felt_svg(key: &str) -> String {
-    let f = felt_by_key(key);
+    let [a, b, c] = felt_by_key(key).stops;
     format!(
-        r##"<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="f" cx="200" cy="120" r="400" gradientTransform="translate(200 120) scale(1.2 .9) translate(-200 -120)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{}"/><stop offset=".45" stop-color="{}"/><stop offset="1" stop-color="{}"/></radialGradient><radialGradient id="v" cx=".5" cy=".5" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".44"/></radialGradient><filter id="n" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="7" stitchTiles="stitch"/><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .09 0"/></filter><filter id="n2" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="3" stitchTiles="stitch"/><feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .06 0"/></filter></defs><rect width="400" height="400" fill="url(#f)"/><rect width="400" height="400" filter="url(#n)"/><rect width="400" height="400" filter="url(#n2)"/><rect width="400" height="400" fill="url(#v)"/></svg>"##,
-        f.stops[0], f.stops[1], f.stops[2]
+        r##"<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="f" cx=".5" cy=".36" r=".82"><stop offset="0" stop-color="{a}"/><stop offset=".5" stop-color="{b}"/><stop offset="1" stop-color="{c}"/></radialGradient><radialGradient id="l" cx=".5" cy=".22" r=".55"><stop offset="0" stop-color="#fff3cf" stop-opacity=".17"/><stop offset="1" stop-color="#fff3cf" stop-opacity="0"/></radialGradient><radialGradient id="v" cx=".5" cy=".45" r=".78"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".5"/></radialGradient></defs><rect width="400" height="400" fill="url(#f)"/><rect width="400" height="400" fill="url(#l)"/><rect width="400" height="400" fill="url(#v)"/></svg>"##
     )
 }
 
@@ -250,29 +297,43 @@ pub fn shadow_svg() -> String {
 /// x 2.5 to 210.9 and y -72.2 to 1.4.
 pub const TS_PATH: &str = "M64.2 -70.8Q63.8 -65.7 63.7 -61Q63.5 -56.3 63.5 -53.8Q63.5 -51.6 63.6 -49.6Q63.7 -47.6 63.8 -46.2H61.5Q59.9 -54.6 57.4 -59.5Q55 -64.4 51.6 -66.4Q48.2 -68.5 43.6 -68.5H41.3V-11.4Q41.3 -7.4 42.1 -5.4Q43 -3.4 45.3 -2.7Q47.6 -2.1 52 -2V0Q48.9 -0.1 43.7 -0.2Q38.6 -0.3 33 -0.3Q27.5 -0.3 22.6 -0.2Q17.7 -0.1 14.7 0V-2Q19.2 -2.1 21.5 -2.7Q23.8 -3.4 24.6 -5.4Q25.4 -7.4 25.4 -11.4V-68.5H23.2Q18.6 -68.5 15.2 -66.4Q11.8 -64.4 9.4 -59.5Q7 -54.7 5.2 -46.2H2.9Q3.1 -47.6 3.2 -49.6Q3.2 -51.6 3.2 -53.8Q3.2 -56.3 3.1 -61Q2.9 -65.7 2.5 -70.8Q7.1 -70.7 12.6 -70.6Q18 -70.5 23.5 -70.5Q29 -70.5 33.4 -70.5Q37.9 -70.5 43.4 -70.5Q48.8 -70.5 54.3 -70.6Q59.8 -70.7 64.2 -70.8ZM101.7 1Q89.7 1 83.3 -4.3Q76.8 -9.6 76.8 -19.4Q76.8 -25.1 79.2 -28.8Q81.7 -32.4 85.5 -34.7Q89.4 -37.1 93.9 -38.8Q90 -43.3 88.3 -46.9Q86.5 -50.6 86.5 -55.1Q86.5 -62.2 91.3 -66.2Q96.1 -70.2 106 -70.2Q112.6 -70.2 116.7 -68.3Q120.8 -66.4 122.7 -63.3Q124.5 -60.2 124.5 -56.5Q124.5 -50.5 121 -46.8Q117.4 -43 109.9 -39.5L124.3 -24.1Q125.1 -26.8 125.5 -30.3Q125.8 -33.9 125.8 -37.1V-41.3H146.5V-36.2H144.9Q142.8 -36.2 140.7 -35.9Q138.7 -35.6 137.1 -34.3Q135.5 -33 134.7 -30Q134 -27.3 132.9 -24.2Q131.8 -21.2 130.4 -18L140.1 -8Q141.6 -6.2 143.7 -5.7Q145.8 -5.1 148.3 -5.1H149.2V0H130L122.7 -7.6Q119.4 -4.1 114.2 -1.6Q108.9 1 101.7 1ZM105.8 -43.8Q109.8 -46.2 111.6 -49Q113.5 -51.9 113.5 -56.4Q113.5 -60 111.7 -62.2Q110 -64.4 106.5 -64.4Q103.1 -64.4 101.3 -62.3Q99.4 -60.1 99.4 -56.3Q99.4 -53 101.1 -50.1Q102.7 -47.2 105.8 -43.8ZM104.5 -5.7Q109.1 -5.7 112.7 -7.7Q116.2 -9.6 118.4 -12.3L98.1 -34Q94.7 -31.6 93.1 -28.1Q91.6 -24.5 91.6 -19.6Q91.6 -13 95.1 -9.4Q98.6 -5.7 104.5 -5.7ZM185 -72.1Q190.9 -72.1 194.1 -70.8Q197.3 -69.6 199.6 -68.2Q200.8 -67.5 201.5 -67.2Q202.3 -66.8 203 -66.8Q204 -66.8 204.4 -67.9Q204.9 -69 205.2 -71.2H207.5Q207.4 -69.3 207.2 -66.6Q207.1 -64 207 -59.7Q207 -55.4 207 -48.4H204.7Q204.3 -53.6 202.3 -58.5Q200.3 -63.4 196.6 -66.5Q193 -69.7 187.7 -69.7Q182.9 -69.7 179.8 -67Q176.7 -64.3 176.7 -59.5Q176.7 -55.5 178.7 -52.6Q180.7 -49.8 184.5 -47.1Q188.4 -44.4 193.9 -40.6Q198.7 -37.5 202.5 -34.4Q206.3 -31.3 208.6 -27.4Q210.9 -23.5 210.9 -18.1Q210.9 -11.5 207.4 -7.2Q204 -2.9 198.4 -0.7Q192.8 1.4 186.1 1.4Q179.9 1.4 176.2 0.2Q172.5 -1 170 -2.3Q167.8 -3.7 166.6 -3.7Q165.6 -3.7 165.1 -2.6Q164.7 -1.5 164.4 0.7H162.1Q162.3 -1.7 162.3 -4.9Q162.4 -8.1 162.4 -13.3Q162.5 -18.4 162.5 -26.3H164.8Q165.2 -19.7 167 -14Q168.9 -8.2 172.7 -4.7Q176.6 -1.2 183 -1.2Q186.5 -1.2 189.3 -2.4Q192 -3.7 193.7 -6.2Q195.4 -8.7 195.4 -12.4Q195.4 -16.6 193.4 -19.7Q191.5 -22.8 188.2 -25.5Q184.8 -28.2 180.4 -31Q175.7 -34.1 171.6 -37.2Q167.5 -40.3 165 -44.3Q162.6 -48.3 162.6 -53.8Q162.6 -60.1 165.7 -64.2Q168.9 -68.2 174 -70.1Q179.2 -72.1 185 -72.1Z";
 
-/// The three fanned cards of the T&S logo (spade, diamond, heart), in a 240 x 200 box.
-/// The three game scenes inside the logo's cards, drawn for a window at
-/// x -37..37, y -55..41: Klondike's icy peaks, Pyramid's desert, TriPeaks' hills.
-const LOGO_SCENES: [&str; 3] = [
-    r##"<rect x="-40" y="-58" width="80" height="102" fill="url(#lg-sk0)"/><path d="M-40 -30C-15 -44 10 -20 40 -36L40 -26C10 -10 -15 -34 -40 -20Z" fill="#6dffd2" opacity=".45"/><g fill="#fff"><circle cx="-26" cy="-46" r="1"/><circle cx="-6" cy="-50" r=".8"/><circle cx="22" cy="-46" r="1.1"/><circle cx="30" cy="-20" r=".7"/></g><path d="M-40 16L-22 -10L-12 2L2 -24L18 0L26 -8L40 10L40 44L-40 44Z" fill="url(#lg-snow)"/><path d="M2 -24L18 0L10 -2L6 8L2 -2ZM-22 -10L-12 2L-17 1ZM26 -8L40 10L32 6Z" fill="#7fb6e2" opacity=".75"/><path d="M2 -24L-4 -12L0 -14L2 -8Z" fill="#fff"/><rect x="-40" y="16" width="80" height="28" fill="url(#lg-ice)"/><rect x="-40" y="16" width="80" height="1.5" fill="#fff" opacity=".5"/><path d="M-30 24h20M6 28h22M-20 35h14" stroke="#e0f4ff" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>"##,
-    r##"<rect x="-40" y="-58" width="80" height="102" fill="url(#lg-sk1)"/><circle cx="18" cy="-34" r="16" fill="#fff1c4" opacity=".3"/><circle cx="18" cy="-34" r="8.5" fill="#fff4d0"/><path d="M-40 10C-20 4 0 12 20 6C30 3 36 6 40 4L40 44L-40 44Z" fill="#e8913a"/><path d="M0 -26L30 22L-30 22Z" fill="url(#lg-py)"/><path d="M0 -26L30 22L0 22Z" fill="#a85a12" opacity=".45"/><path d="M0 -26L-30 22L-26 22L0 -21Z" fill="#fff4cf" opacity=".5"/><g stroke="#9a5410" stroke-width=".9" opacity=".55"><path d="M-8.8 -12H8.8M-16.2 0H16.2M-23.7 12H23.7M-4 -12V0M5 0V12M-11 0V12M-2 12V22M12 12V22M-17 12V22"/></g><path d="M-40 22C-15 16 10 26 40 18L40 44L-40 44Z" fill="#c8661c"/><path d="M-40 34C-10 28 15 38 40 30L40 44L-40 44Z" fill="#9c4a14"/><path d="M-27 23q2 -14 -1 -24" stroke="#5a2a0c" stroke-width="2.2" fill="none"/><path d="M-28 -1q-8 0 -12 5q6 -3 12 -3zM-28 -1q8 -1 12 4q-6 -2 -12 -2zM-28 -2q-3 -7 -10 -8q5 4 9 9zM-27 -2q3 -7 10 -7q-5 4 -9 8z" fill="#5a2a0c"/>"##,
-    r##"<rect x="-40" y="-58" width="80" height="102" fill="url(#lg-sk2)"/><path d="M-40 -38C-12 -52 12 -28 40 -44L40 -36C12 -20 -12 -44 -40 -30Z" fill="#b8ff7a" opacity=".4"/><path d="M-44 20L-21 -12L2 20Z" fill="url(#lg-gr)"/><path d="M-21 -12L2 20L-14 20Z" fill="#145a28" opacity=".5"/><path d="M-2 20L21 -8L44 20Z" fill="url(#lg-gr)"/><path d="M21 -8L44 20L28 20Z" fill="#145a28" opacity=".5"/><path d="M-25 24L0 -34L25 24Z" fill="url(#lg-gr)"/><path d="M0 -34L25 24L7 24Z" fill="#145a28" opacity=".5"/><path d="M0 -34L7 -18L3 -20L0 -14L-3 -21L-7 -18Z" fill="#fff"/><path d="M-21 -12L-16 -5L-19 -6L-22 -3L-24 -7L-26 -6ZM21 -8L25 -2L22 -3L20 0L18 -3L16 -2Z" fill="#fff"/><rect x="-40" y="20" width="80" height="24" fill="#1d7a37"/><path d="M-6 44C0 36 -8 30 3 21L9 21C0 30 8 36 2 44Z" fill="#5cc3ea"/><g fill="#0f4a22"><path d="M-31 34l4 -12l4 12z"/><path d="M22 36l4 -12l4 12z"/><path d="M-19 40l3 -9l3 9z"/><path d="M14 42l3 -9l3 9z"/></g>"##,
-];
-
-/// Small suit marks under each logo scene: spade, diamond, heart.
-const LOGO_SUITS: [&str; 3] = [
-    r##"<path d="M0 -8 C-10 0 -8 6 -2 4 L-4 9 L4 9 L2 4 C8 6 10 0 0 -8 Z" fill="#1b2233"/>"##,
-    r##"<path d="M0 -9 L7 0 L0 9 L-7 0 Z" fill="#C8453B"/>"##,
-    r##"<path d="M0 6 C-10 -2 -8 -10 0 -4 C8 -10 10 -2 0 6 Z" fill="#C8453B"/>"##,
-];
-
-/// One logo card (centred on 0,0; 92 x 130): paper, a game's scene in a
-/// gold-framed window and its suit below. 0 Klondike, 1 Pyramid, 2 TriPeaks.
+/// One logo card (centred on 0,0; 92 x 130): the home screen's foil-stamped cards,
+/// drawn bolder so they hold up small. 0 Klondike, 1 Pyramid, 2 TriPeaks.
 fn logo_card(i: usize, shadow: bool) -> String {
     let ds = if shadow { r#" filter="url(#lg-ds)""# } else { "" };
+    let bar = |x: f32, y: f32, w: f32, h: f32, a: f32| format!(r##"<rect x="{x:.1}" y="{y:.1}" width="{w}" height="{h}" rx="1.8" fill="url(#lg-foil)" fill-opacity="{a}"/>"##);
+    let mut art = String::new();
+    match i {
+        0 => {
+            art += &format!(r##"<path d="{}" transform="translate(-26 -50) scale(.52)" fill="url(#lg-foil)"/>"##, suit_path(SUIT_KEYS[0]));
+            for c in 0..5 {
+                for r in 0..=c {
+                    art += &bar(-30.5 + c as f32 * 12.5, 9.0 + r as f32 * 6.0, 11.0, if r == c { 15.0 } else { 4.6 }, if r == c { 1.0 } else { 0.55 });
+                }
+            }
+        }
+        1 => {
+            art += r##"<circle cx="0" cy="-35" r="12.5" fill="url(#lg-foil)"/>"##;
+            for r in 0..4 {
+                for c in 0..=r {
+                    art += &bar(-(r + 1) as f32 * 8.25 + c as f32 * 16.5 + 0.75, -16.0 + r as f32 * 15.5, 15.0, 14.0, if r == 3 { 1.0 } else { 0.62 });
+                }
+            }
+        }
+        _ => {
+            art += r##"<path d="M17 -51a12 12 0 1 0 10 19a14 14 0 0 1 -10 -19z" fill="url(#lg-foil)"/>"##;
+            for (x, top, half) in [(-17.0, 0.0, 17.0), (17.0, 0.0, 17.0), (0.0, -24.0, 25.0)] {
+                art += &format!(r##"<path d="M{x} {top}L{} 28L{} 28z" fill="url(#lg-n2)" stroke="url(#lg-gold)" stroke-width="2.6" stroke-linejoin="round"/>"##, x + half, x - half);
+                let (h, w) = ((28.0 - top) * 0.36, half * 0.36);
+                art += &format!(r##"<path d="M{x} {top}L{} {}L{x} {}L{} {}z" fill="url(#lg-foil)"/>"##, x + w, top + h, top + h * 0.72, x - w, top + h);
+            }
+            for c in 0..5 {
+                art += &bar(-32.0 + c as f32 * 13.0, 35.0, 11.5, 13.0, 1.0);
+            }
+        }
+    }
     format!(
-        r##"<rect x="-46" y="-65" width="92" height="130" rx="12" fill="url(#lg-card)" stroke="url(#lg-gold)" stroke-width="3"{ds}/><g clip-path="url(#lg-win)">{}<rect x="-40" y="-58" width="80" height="50" fill="url(#lg-gloss)"/></g><rect x="-37" y="-55" width="74" height="96" rx="7" fill="none" stroke="url(#lg-gold)" stroke-width="2"/><g transform="translate(0 53) scale(.62)">{}</g>"##,
-        LOGO_SCENES[i], LOGO_SUITS[[0, 2, 1][i]]
+        r##"<rect x="-46" y="-65" width="92" height="130" rx="12" fill="url(#lg-n{i})" stroke="url(#lg-gold)" stroke-width="3.6"{ds}/><rect x="-39.5" y="-58.5" width="79" height="117" rx="7" fill="none" stroke="url(#lg-gold)" stroke-width="1.3" stroke-opacity=".75"/>{art}<path d="M-44 -53a10 10 0 0 1 10 -10h52L-44 34z" fill="#fff" fill-opacity=".07"/>"##
     )
 }
 
@@ -293,13 +354,25 @@ pub fn logo_card_svg(i: usize) -> String {
 }
 
 /// Shading shared by the logo: card paper, gold and a soft drop shadow.
-const LOGO_DEFS: &str = r##"<defs><linearGradient id="lg-card" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFDF8"/><stop offset="1" stop-color="#EDE3CC"/></linearGradient><linearGradient id="lg-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0BE"/><stop offset=".45" stop-color="#EBC86C"/><stop offset="1" stop-color="#B07F2A"/></linearGradient><radialGradient id="lg-bg" cx=".5" cy=".38" r=".75"><stop offset="0" stop-color="#1A5A49"/><stop offset="1" stop-color="#0A2C23"/></radialGradient><clipPath id="lg-win"><rect x="-37" y="-55" width="74" height="96" rx="7"/></clipPath><linearGradient id="lg-gloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><linearGradient id="lg-sk0" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b2a66"/><stop offset=".55" stop-color="#2f7fd0"/><stop offset="1" stop-color="#a9dcff"/></linearGradient><linearGradient id="lg-snow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a9d6f3"/></linearGradient><linearGradient id="lg-ice" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc6ee"/><stop offset="1" stop-color="#2b7fc0"/></linearGradient><linearGradient id="lg-sk1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8361a"/><stop offset=".5" stop-color="#f27a1f"/><stop offset="1" stop-color="#ffd98a"/></linearGradient><linearGradient id="lg-py" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#d98a1c"/></linearGradient><linearGradient id="lg-sk2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a3d3a"/><stop offset=".5" stop-color="#1f9c7a"/><stop offset="1" stop-color="#b9f0c9"/></linearGradient><linearGradient id="lg-gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fc463"/><stop offset="1" stop-color="#1c6e33"/></linearGradient><filter id="lg-ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#000" flood-opacity=".35"/></filter><filter id="lg-ts" x="-10%" y="-20%" width="120%" height="150%"><feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#000" flood-opacity=".4"/></filter></defs>"##;
+const LOGO_DEFS: &str = r##"<defs><radialGradient id="lg-n0" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#3560bd"/><stop offset=".55" stop-color="#193477"/><stop offset="1" stop-color="#0a1638"/></radialGradient><radialGradient id="lg-n1" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#c04545"/><stop offset=".55" stop-color="#751c2a"/><stop offset="1" stop-color="#320911"/></radialGradient><radialGradient id="lg-n2" cx=".5" cy=".3" r=".8"><stop offset="0" stop-color="#279a7a"/><stop offset=".55" stop-color="#115a49"/><stop offset="1" stop-color="#062a22"/></radialGradient><linearGradient id="lg-foil" x1="0" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#FFF6D6"/><stop offset=".5" stop-color="#F0C869"/><stop offset="1" stop-color="#C98F35"/></linearGradient><linearGradient id="lg-gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0BE"/><stop offset=".45" stop-color="#EBC86C"/><stop offset="1" stop-color="#B07F2A"/></linearGradient><radialGradient id="lg-bg" cx=".5" cy=".38" r=".75"><stop offset="0" stop-color="#1A5A49"/><stop offset="1" stop-color="#0A2C23"/></radialGradient><filter id="lg-ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="3" stdDeviation="3.5" flood-color="#000" flood-opacity=".35"/></filter><filter id="lg-ts" x="-10%" y="-20%" width="120%" height="150%"><feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#000" flood-opacity=".4"/></filter></defs>"##;
 
 /// The T&S app icon (from the T&S Solitaire Trio logo project): fanned cards over a gold
 /// "T&S" on a rounded deep-green square. Used for the window icon and packaging icons.
 pub fn logo_svg() -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">{LOGO_DEFS}<rect width="240" height="240" rx="52" fill="url(#lg-bg)"/><rect x="3" y="3" width="234" height="234" rx="49" fill="none" stroke="#E8C468" stroke-opacity=".35" stroke-width="2"/><g transform="translate(45 34) scale(0.625)">{}</g><path transform="translate(77.3 197) scale(0.4)" fill="url(#lg-gold)" filter="url(#lg-ts)" d="{TS_PATH}"/></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">{LOGO_DEFS}<rect width="240" height="240" rx="52" fill="url(#lg-bg)"/><rect x="3" y="3" width="234" height="234" rx="49" fill="none" stroke="#E8C468" stroke-opacity=".35" stroke-width="2"/><g transform="translate(33 14) scale(0.725)">{}</g><path transform="translate(66.6 207) scale(0.5)" fill="url(#lg-gold)" filter="url(#lg-ts)" d="{TS_PATH}"/></svg>"##,
+        logo_cards()
+    )
+}
+
+/// The icon for `px` pixels: at small sizes the lettering would blur, so the cards
+/// fill the square instead.
+pub fn logo_icon_svg(px: u32) -> String {
+    if px > 48 {
+        return logo_svg();
+    }
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">{LOGO_DEFS}<rect width="240" height="240" rx="48" fill="url(#lg-bg)"/><g transform="translate(-13 9) scale(1.108)">{}</g></svg>"##,
         logo_cards()
     )
 }
@@ -344,6 +417,9 @@ pub enum Icon {
     Key,
     /// three dots (more)
     Dots,
+    /// a person
+    Player,
+    Pencil,
     /// three lines (menu)
     Menu,
     /// bold plus (new game)
@@ -380,6 +456,8 @@ pub fn icon_svg(i: Icon, color: &str) -> String {
         Icon::Check => r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#,
         Icon::Back => r#"<path d="M20 12H5M11 5l-7 7 7 7" stroke-width="2.6"/>"#,
         Icon::Key => r#"<circle cx="7.5" cy="15.5" r="4"/><path d="M10.5 12.5 20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>"#,
+        Icon::Pencil => r#"<path d="M4 20l1-4.500L16.500 4a2 2 0 0 1 3 0l.500.500a2 2 0 0 1 0 3L8.500 19z"/><path d="M14.500 6l3.500 3.500"/>"#.into(),
+        Icon::Player => r#"<circle cx="12" cy="8" r="4"/><path d="M4 21c.6-4.6 3.9-7 8-7s7.400 2.400 8 7"/>"#.into(),
         Icon::Dots => r#"<circle cx="5" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="2.2" fill="currentColor" stroke="none"/>"#,
         Icon::Menu => r#"<path d="M4 6.5h16M4 12h16M4 17.5h16" stroke-width="2.4"/>"#,
         Icon::Deal => r#"<rect x="3" y="4" width="10" height="16" rx="1.6"/><path d="M15 12h6.5M18.5 8.8l3.2 3.2-3.2 3.2" stroke-width="2.4"/>"#,
@@ -420,6 +498,15 @@ fn options() -> &'static usvg::Options<'static> {
 /// Rasterises an SVG to RGBA pixels at exactly `w` x `h`.
 pub fn rasterize(svg: &str, w: u32, h: u32) -> Vec<u8> {
     let (w, h) = (w.max(1), h.max(1));
+    #[cfg(target_arch = "wasm32")]
+    if let Some(px) = prebuilt::get(svg, w, h) {
+        return px;
+    }
+    draw_svg(svg, w, h)
+}
+
+/// Draws an SVG into straight-alpha RGBA pixels.
+fn draw_svg(svg: &str, w: u32, h: u32) -> Vec<u8> {
     let tree = usvg::Tree::from_str(svg, options()).expect("valid built-in SVG");
     let size = tree.size();
     let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
@@ -449,35 +536,42 @@ pub fn texture(svg: &str, w: u32, h: u32) -> Texture2D {
 /// Every card face plus the back and shadow, rasterised for one on-screen card size.
 pub struct CardSet {
     pub px_w: u32,
-    pub compact: bool,
+    pub face: Face,
     pub back_key: String,
-    pub faces: Vec<Texture2D>,
-    pub back: Texture2D,
-    pub shadow: Texture2D,
+    /// every picture on one sheet, so a whole table is drawn in one go
+    pub sheet: Texture2D,
+    /// where each is: 52 faces, the back, the shadow
+    spots: Vec<Rect>,
 }
 
 /// A card set's pictures as plain pixels: made on any thread, uploaded on the main one.
 pub struct CardPixels {
     px_w: u32,
-    px_h: u32,
-    compact: bool,
+    face: Face,
     back_key: String,
-    faces: Vec<Vec<u8>>,
-    back: Vec<u8>,
-    shadow: (u32, u32, Vec<u8>),
+    sheet: (u32, u32, Vec<u8>),
+    spots: Vec<Rect>,
 }
 
 impl CardSet {
-    pub fn build(px_w: u32, compact: bool, back_key: &str) -> CardSet {
-        CardSet::upload(CardSet::raster(px_w, compact, back_key))
+    pub fn build(px_w: u32, face: Face, back_key: &str) -> CardSet {
+        CardSet::upload(CardSet::raster(px_w, face, back_key))
     }
 
     /// Rasterise the 52 faces (in parallel), the back and the shadow. No GPU work,
     /// so it can run on a worker thread while the old set stays on screen.
-    pub fn raster(px_w: u32, compact: bool, back_key: &str) -> CardPixels {
+    pub fn raster(px_w: u32, face: Face, back_key: &str) -> CardPixels {
         let px_h = (px_w as f32 * 1.4).round() as u32;
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let mut pixels: Vec<Vec<u8>> = vec![vec![]; 52];
+        // the web has no threads: one after another
+        #[cfg(target_arch = "wasm32")]
+        for (c, slot) in pixels.iter_mut().enumerate() {
+            let svg = face.svg(c as Card);
+            *slot = rasterize(&svg, px_w, px_h);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::scope(|sc| {
             let chunks: Vec<_> = pixels.chunks_mut(52usize.div_ceil(threads)).enumerate().collect();
             for (ci, chunk) in chunks {
@@ -485,7 +579,7 @@ impl CardSet {
                 sc.spawn(move || {
                     for (k, slot) in chunk.iter_mut().enumerate() {
                         let c = (ci * per + k) as Card;
-                        let svg = if compact { face_svg_compact(c) } else { face_svg(c) };
+                        let svg = face.svg(c);
                         *slot = rasterize(&svg, px_w, px_h);
                     }
                 });
@@ -493,127 +587,155 @@ impl CardSet {
         });
         let sw = (px_w as f32 * 330.0 / 250.0).round() as u32;
         let sh = (px_h as f32 * 430.0 / 350.0).round() as u32;
-        CardPixels {
-            px_w,
-            px_h,
-            compact,
-            back_key: back_key.to_string(),
-            faces: pixels,
-            back: rasterize(&back_svg(back_key), px_w, px_h),
-            shadow: (sw, sh, rasterize(&shadow_svg(), sw, sh)),
+        let mut back = rasterize(&back_svg(back_key), px_w, px_h);
+        // linen card stock (barely there on the easy-read faces)
+        let press = if face == Face::Easy { 0.012 } else { 0.034 };
+        for f in &mut pixels {
+            crate::tex::linen(f, px_w as usize, press);
         }
+        crate::tex::linen(&mut back, px_w as usize, 0.13);
+        let shadow = rasterize(&shadow_svg(), sw, sh);
+        let mut pics: Vec<(u32, u32, &[u8])> = pixels.iter().map(|f| (px_w, px_h, f.as_slice())).collect();
+        pics.push((px_w, px_h, &back));
+        pics.push((sw, sh, &shadow));
+        let (sheet, spots) = pack(&pics, 9);
+        CardPixels { px_w, face, back_key: back_key.to_string(), sheet, spots }
+    }
+
+    pub fn face_at(&self, c: usize) -> Rect {
+        self.spots[c]
+    }
+    pub fn back_at(&self) -> Rect {
+        self.spots[52]
+    }
+    pub fn shadow_at(&self) -> Rect {
+        self.spots[53]
     }
 
     /// Turn rasterised pixels into textures (main thread).
     pub fn upload(p: CardPixels) -> CardSet {
-        let tex = |w: u32, h: u32, px: &[u8]| {
-            let t = Texture2D::from_rgba8(w.max(1) as u16, h.max(1) as u16, px);
-            t.set_filter(FilterMode::Linear);
-            t
-        };
-        CardSet {
-            px_w: p.px_w,
-            compact: p.compact,
-            faces: p.faces.iter().map(|f| tex(p.px_w, p.px_h, f)).collect(),
-            back: tex(p.px_w, p.px_h, &p.back),
-            shadow: tex(p.shadow.0, p.shadow.1, &p.shadow.2),
-            back_key: p.back_key,
-        }
+        let CardPixels { px_w, face, back_key, sheet, spots, .. } = p;
+        let t = Texture2D::from_rgba8(sheet.0 as u16, sheet.1 as u16, &sheet.2);
+        t.set_filter(FilterMode::Linear);
+        CardSet { px_w, face, back_key, sheet: t, spots }
     }
 }
 
-
-/// Menu tile illustrations (original art, 300×400): 0 Klondike, 1 Pyramid, 2 TriPeaks.
-/// The important part sits in the middle band, so the tile may crop top and bottom.
-pub fn tile_svg(k: usize) -> String {
-    let card = |x: f32, y: f32, rot: f32, suit: usize, red: bool| -> String {
-        let d = suit_path(SUIT_KEYS[suit]);
-        let col = if red { "#d4213d" } else { "#1b2233" };
-        format!(
-            r##"<g transform="translate({x} {y}) rotate({rot})"><rect x="-34" y="-96" width="68" height="96" rx="7" fill="url(#tc)" stroke="#c9bfa8" stroke-width="1.5" filter="url(#tds)"/><rect x="-31" y="-93" width="62" height="90" rx="5" fill="none" stroke="#d9b65e" stroke-opacity=".6" stroke-width=".8"/><g transform="translate(-17 -66) scale(0.34)"><path d="{d}" fill="{col}"/></g><g transform="translate(-27 -90) scale(0.12)"><path d="{d}" fill="{col}"/></g></g>"##
-        )
-    };
-    match k {
-        0 => format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><defs>
-<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#06245e"/><stop offset="0.5" stop-color="#1d6fc4"/><stop offset="1" stop-color="#9fdcff"/></linearGradient>
-<linearGradient id="a" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6dffd2" stop-opacity="0"/><stop offset="0.5" stop-color="#6dffd2" stop-opacity="0.55"/><stop offset="1" stop-color="#9b8cff" stop-opacity="0"/></linearGradient>
-<linearGradient id="m" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#a9d6f3"/></linearGradient>
-<linearGradient id="l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cc6ee"/><stop offset="1" stop-color="#2b7fc0"/></linearGradient><linearGradient id="tc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ece4d2"/></linearGradient><filter id="tds" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="2" dy="4" stdDeviation="4" flood-color="#04163a" flood-opacity=".45"/></filter><filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter><filter id="blur2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2"/></filter><radialGradient id="vg" cx=".5" cy=".45" r=".8"><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient><linearGradient id="far" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8fb6e6"/><stop offset="1" stop-color="#4f86c6"/></linearGradient></defs>
-<rect width="300" height="400" fill="url(#s)"/>
-<g fill="#fff" opacity="0.8"><circle cx="30" cy="40" r="1.6"/><circle cx="80" cy="22" r="1.2"/><circle cx="140" cy="48" r="1.5"/><circle cx="210" cy="30" r="1.3"/><circle cx="262" cy="58" r="1.7"/><circle cx="180" cy="80" r="1"/></g>
-<path d="M-20 120 C 60 60 150 160 320 80 L320 120 C 170 190 70 100 -20 160Z" fill="url(#a)" filter="url(#blur6)"/><path d="M-20 120 C 60 60 150 160 320 80 L320 120 C 170 190 70 100 -20 160Z" fill="url(#a)" opacity=".7"/>
-<g fill="#fff"><path d="M210 30l1.2 4 4 1.2-4 1.2-1.2 4-1.2-4-4-1.2 4-1.2z"/><path d="M62 70l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/></g>
-<path d="M0 230 L40 190 L70 215 L110 175 L140 205 L190 160 L230 200 L270 170 L300 195 L300 300 L0 300Z" fill="url(#far)" opacity=".75"/>
-<path d="M-20 150 C 90 110 180 190 320 130 L320 150 C 180 205 90 140 -20 180Z" fill="url(#a)" opacity="0.6"/>
-<path d="M0 270 L60 170 L95 220 L150 130 L205 215 L240 175 L300 250 L300 400 L0 400Z" fill="url(#m)"/>
-<path d="M150 130 L205 215 L175 205 L160 240 L150 200Z M60 170 L95 220 L75 215Z M240 175 L300 250 L265 230Z" fill="#8cc4ea" opacity="0.7"/>
-<path d="M150 130 L132 168 L141 163 L146 178 L152 160 L162 166Z M60 170 L50 188 L58 185 L62 194Z M240 175 L231 190 L238 188 L242 196Z" fill="#ffffff"/>
-<path d="M150 130 L118 192 M150 130 L170 182 M60 170 L42 205 M240 175 L258 205" stroke="#6fa6d6" stroke-width="1.2" opacity=".5" fill="none"/>
-<path d="M0 270 L60 170 L95 220 L150 130 L205 215 L240 175 L300 250" fill="none" stroke="#ffffff" stroke-width="1.5" stroke-opacity=".8"/>
-<rect y="285" width="300" height="115" fill="url(#l)"/>
-<path d="M0 285 L60 200 L95 245 L150 170 L205 240 L240 205 L300 275 L300 285Z" fill="#cfeaff" opacity=".25" transform="matrix(1 0 0 -0.45 0 413)"/>
-<rect y="285" width="300" height="5" fill="#ffffff" opacity=".35"/>
-<path d="M20 305h90M150 318h120M40 340h70M170 352h90" stroke="#d8f1ff" stroke-width="3" stroke-linecap="round" opacity="0.6"/>
-<ellipse cx="150" cy="345" rx="95" ry="12" fill="#0b3d73" opacity=".35" filter="url(#blur6)"/>
-{}{}{}<rect width="300" height="400" fill="url(#vg)"/></svg>"##,
-            card(118.0, 330.0, -20.0, 0, false),
-            card(150.0, 322.0, 0.0, 1, true),
-            card(182.0, 330.0, 20.0, 2, true)
-        ),
-        1 => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><defs>
-<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8361a"/><stop offset="0.45" stop-color="#f27a1f"/><stop offset="1" stop-color="#ffd98a"/></linearGradient>
-<linearGradient id="p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset="1" stop-color="#d98a1c"/></linearGradient>
-<clipPath id="c"><path d="M150 95 L268 300 L32 300Z"/></clipPath><linearGradient id="tc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ece4d2"/></linearGradient><filter id="tds" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="2" dy="4" stdDeviation="4" flood-color="#04163a" flood-opacity=".45"/></filter><filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter><filter id="blur2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2"/></filter><radialGradient id="vg" cx=".5" cy=".45" r=".8"><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient><radialGradient id="sun" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff8dc"/><stop offset=".7" stop-color="#ffe7a3"/><stop offset="1" stop-color="#ffd27a"/></radialGradient><radialGradient id="halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff1c4" stop-opacity=".7"/><stop offset="1" stop-color="#fff1c4" stop-opacity="0"/></radialGradient><linearGradient id="dune" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4a24c"/><stop offset="1" stop-color="#d9782a"/></linearGradient></defs>
-<rect width="300" height="400" fill="url(#s)"/>
-<circle cx="225" cy="105" r="90" fill="url(#halo)"/>
-<circle cx="225" cy="105" r="34" fill="url(#sun)"/>
-<g fill="none" stroke="#7a2e10" stroke-width="2" stroke-linecap="round" opacity=".55"><path d="M70 70q6-5 12 0q6-5 12 0"/><path d="M100 52q4-4 8 0q4-4 8 0"/></g>
-<path d="M232 252 L262 200 L292 252Z" fill="#c9762a" opacity=".55"/><path d="M262 200 L292 252 L270 252Z" fill="#8f4a14" opacity=".35"/>
-<path d="M10 250 L32 214 L54 250Z" fill="#c9762a" opacity=".45"/>
-<path d="M0 255 C 70 225 120 250 180 238 C 230 228 270 240 300 232 L300 400 L0 400Z" fill="url(#dune)"/>
-<path d="M150 300 L268 300 L330 318 L180 318Z" fill="#7a3a0e" opacity=".35" filter="url(#blur2)"/>
-<path d="M150 95 L268 300 L32 300Z" fill="url(#p)"/>
-<path d="M150 95 L268 300 L150 300Z" fill="#a85a12" opacity="0.45"/>
-<path d="M150 95 L32 300 L48 300 L150 118Z" fill="#fff4cf" opacity=".45"/>
-<path d="M150 95 L141 111 L159 111Z" fill="#fff1b0"/>
-<g clip-path="url(#c)" stroke="#9a5410" stroke-width="2" opacity="0.45"><path d="M0 130h300M0 160h300M0 190h300M0 220h300M0 250h300M0 280h300"/><path d="M120 130v30M180 130v30M100 160v30M150 160v30M200 160v30M80 190v30M130 190v30M175 190v30M225 190v30M60 220v30M110 220v30M160 220v30M210 220v30M245 220v30M90 250v30M140 250v30M190 250v30M235 250v30"/></g>
-<path d="M0 295 C 80 280 150 300 220 288 C 260 282 285 290 300 286 L300 400 L0 400Z" fill="#c8661c"/>
-<path d="M0 340 C 90 322 170 345 300 330 L300 400 L0 400Z" fill="#9c4a14"/>
-<path d="M0 295 C 80 280 150 300 220 288 C 260 282 285 290 300 286" fill="none" stroke="#ffd59a" stroke-width="2" opacity=".5"/>
-<path d="M0 340 C 90 322 170 345 300 330" fill="none" stroke="#e08a44" stroke-width="2" opacity=".6"/>
-<rect width="300" height="400" fill="url(#vg)"/>
-<ellipse cx="46" cy="301" rx="22" ry="4" fill="#5a2a0c" opacity=".35"/>
-<g fill="#5a2a0c"><path d="M40 300 q4 -40 -2 -70 l5 0 q6 30 2 70z"/><path d="M38 290h8M39 278h7M39 266h7M38 254h7M38 242h7" stroke="#3a1a06" stroke-width="1.2"/><path d="M41 232 q-22 -2 -34 12 q18 -6 34 -6z M43 232 q22 -4 34 10 q-18 -4 -34 -4z M42 230 q-8 -18 -26 -22 q14 10 24 24z M44 230 q8 -18 26 -20 q-14 10 -24 22z"/></g>
-</svg>"##
-            .to_string(),
-        _ => r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><defs>
-<linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a3d3a"/><stop offset="0.5" stop-color="#1f9c7a"/><stop offset="1" stop-color="#b9f0c9"/></linearGradient>
-<linearGradient id="a" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b8ff7a" stop-opacity="0"/><stop offset="0.5" stop-color="#b8ff7a" stop-opacity="0.5"/><stop offset="1" stop-color="#b8ff7a" stop-opacity="0"/></linearGradient>
-<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4fc463"/><stop offset="1" stop-color="#1c6e33"/></linearGradient><linearGradient id="tc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ece4d2"/></linearGradient><filter id="tds" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="2" dy="4" stdDeviation="4" flood-color="#04163a" flood-opacity=".45"/></filter><filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter><filter id="blur2" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2"/></filter><radialGradient id="vg" cx=".5" cy=".45" r=".8"><stop offset=".6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".35"/></radialGradient><linearGradient id="far2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fb7a0"/><stop offset="1" stop-color="#3c9a7e"/></linearGradient><linearGradient id="riv" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bff0ff"/><stop offset="1" stop-color="#3fa9dc"/></linearGradient><linearGradient id="mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8fff1" stop-opacity="0"/><stop offset=".5" stop-color="#e8fff1" stop-opacity=".35"/><stop offset="1" stop-color="#e8fff1" stop-opacity="0"/></linearGradient></defs>
-<rect width="300" height="400" fill="url(#s)"/>
-<g fill="#fff" opacity=".75"><circle cx="40" cy="30" r="1.3"/><circle cx="120" cy="18" r="1"/><circle cx="250" cy="26" r="1.4"/><circle cx="200" cy="50" r="1"/></g>
-<path d="M0 250 L50 200 L95 235 L150 185 L205 230 L255 190 L300 220 L300 300 L0 300Z" fill="url(#far2)" opacity=".7"/>
-<path d="M-20 90 C 80 40 170 120 320 60 L320 90 C 170 150 80 80 -20 125Z" fill="url(#a)" filter="url(#blur6)"/><path d="M-20 90 C 80 40 170 120 320 60 L320 90 C 170 150 80 80 -20 125Z" fill="url(#a)" opacity=".7"/>
-<path d="M-10 290 L70 160 L130 290Z" fill="url(#g)"/><path d="M70 160 L130 290 L85 290Z" fill="#145a28" opacity="0.5"/>
-<path d="M190 290 L245 175 L310 290Z" fill="url(#g)"/><path d="M245 175 L310 290 L262 290Z" fill="#145a28" opacity="0.5"/>
-<path d="M60 300 L150 110 L240 300Z" fill="url(#g)"/><path d="M150 110 L240 300 L170 300Z" fill="#145a28" opacity="0.5"/>
-<path d="M150 110 L60 300 L80 300 L150 128Z M70 160 L-10 290 L4 290 L70 176Z M245 175 L190 290 L202 290 L245 190Z" fill="#9be08a" opacity=".35"/>
-<path d="M150 150 L128 205 M150 175 L176 235 M150 200 L120 260" stroke="#145a28" stroke-width="1.5" opacity=".35" fill="none"/>
-<path d="M150 110 L174 160 L160 152 L150 170 L140 150 L127 158Z" fill="#fff"/><path d="M150 110 L174 160 L160 152 L150 170Z" fill="#cfe8f0"/>
-<path d="M70 160 L86 188 L76 183 L68 194 L62 181 L55 185Z M245 175 L258 200 L249 196 L242 206 L236 195 L231 199Z" fill="#fff"/>
-<rect y="270" width="300" height="40" fill="url(#mist)"/>
-<rect y="290" width="300" height="110" fill="#1d7a37"/>
-<rect y="290" width="300" height="110" fill="url(#g)" opacity=".35"/>
-<path d="M120 400 C 140 360 110 330 160 300 L180 300 C 140 330 175 360 160 400Z" fill="url(#riv)"/>
-<path d="M150 395 C 160 360 135 335 168 305" fill="none" stroke="#ffffff" stroke-width="2" opacity=".55"/>
-<g fill="#0f4a22"><path d="M20 330 l14 -40 l14 40z"/><path d="M45 345 l12 -34 l12 34z"/><path d="M230 335 l14 -42 l14 42z"/><path d="M258 350 l12 -34 l12 34z"/><path d="M200 360 l10 -28 l10 28z"/></g>
-<g fill="#2e8a45"><path d="M34 290 l0 40 l-14 0z"/><path d="M57 311 l0 34 l-12 0z"/><path d="M244 293 l0 42 l-14 0z"/><path d="M270 316 l0 34 l-12 0z"/><path d="M210 332 l0 28 l-10 0z"/></g>
-<g fill="#3a2410"><rect x="32" y="330" width="4" height="6"/><rect x="55" y="345" width="4" height="5"/><rect x="242" y="335" width="4" height="6"/><rect x="268" y="350" width="4" height="5"/><rect x="208" y="360" width="4" height="5"/></g>
-<rect width="300" height="400" fill="url(#vg)"/>
-</svg>"##
-            .to_string(),
+/// Lays pictures out in rows on one sheet, each with an edge of its own colour round
+/// it so nothing bleeds in from a neighbour. Returns the sheet and where each went.
+fn pack(pics: &[(u32, u32, &[u8])], cols: usize) -> ((u32, u32, Vec<u8>), Vec<Rect>) {
+    const GAP: u32 = 2;
+    let (cw, ch) = pics.iter().fold((0, 0), |(w, h), p| (w.max(p.0), h.max(p.1)));
+    let (cw, ch) = (cw + 2 * GAP, ch + 2 * GAP);
+    let (w, h) = (cw * cols as u32, ch * pics.len().div_ceil(cols) as u32);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let mut spots = vec![];
+    for (i, (pw, ph, px)) in pics.iter().enumerate() {
+        let (x0, y0) = ((i % cols) as u32 * cw + GAP, (i / cols) as u32 * ch + GAP);
+        for y in 0..*ph {
+            let from = (y * pw * 4) as usize;
+            let to = (((y0 + y) * w + x0) * 4) as usize;
+            out[to..to + (pw * 4) as usize].copy_from_slice(&px[from..from + (pw * 4) as usize]);
+        }
+        spots.push(Rect::new(x0 as f32, y0 as f32, *pw as f32, *ph as f32));
     }
+    ((w, h, out), spots)
+}
+
+
+/// The three games as foil-stamped cards for the home screen (300×400): dark lacquer,
+/// an engraved gold frame, and each game's own layout of cards drawn as its emblem.
+pub fn tile_svg(k: usize) -> String {
+    let (hi, mid, lo) = [("#2c4f9e", "#13265c", "#070f2b"), ("#a83a3a", "#5c1420", "#25060d"), ("#1f7d63", "#0c4438", "#041c18")][k];
+    let gold = |d: &str, w: f32, a: f32| format!(r##"<path d="{d}" fill="none" stroke="url(#g)" stroke-width="{w}" stroke-opacity="{a}" stroke-linejoin="round" stroke-linecap="round"/>"##);
+    // a tiny playing card, engraved or solid gold
+    let card = |x: f32, y: f32, w: f32, h: f32, solid: bool| {
+        let fill = if solid { "url(#g)" } else { "url(#dark)" };
+        format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="2.6" fill="{fill}" stroke="url(#g)" stroke-width="1.3"/>"##)
+    };
+    // light fanning out behind the emblem
+    let rays = |cx: f32, cy: f32, r0: f32, r1: f32, n: usize| {
+        (0..n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                let r1 = if i % 2 == 0 { r1 } else { r1 * 0.82 };
+                gold(&format!("M{:.1} {:.1}L{:.1} {:.1}", cx + a.cos() * r0, cy + a.sin() * r0, cx + a.cos() * r1, cy + a.sin() * r1), 1.0, 0.34)
+            })
+            .collect::<String>()
+    };
+    let suit = |c: usize, x: f32, y: f32, size: f32| format!(r##"<path d="{}" transform="translate({} {}) scale({})" fill="url(#gs)"/>"##, suit_path(SUIT_KEYS[c]), x - size / 2.0, y - size / 2.0, size / 100.0);
+    let art = match k {
+        0 => {
+            // a great spade over the seven columns
+            let mut v = rays(150.0, 128.0, 66.0, 116.0, 40);
+            v += &format!(r##"<circle cx="150" cy="128" r="60" fill="url(#dark)"/>{}{}"##, gold("M90 128a60 60 0 1 0 120 0a60 60 0 1 0 -120 0", 2.2, 1.0), gold("M96 128a54 54 0 1 0 108 0a54 54 0 1 0 -108 0", 0.9, 0.6));
+            v += &suit(0, 150.0, 128.0, 74.0);
+            for c in 0..7 {
+                for r in 0..=c {
+                    v += &card(50.0 + c as f32 * 29.0, 224.0 + r as f32 * 11.5, 25.0, 35.0, r == c);
+                }
+            }
+            v
+        }
+        1 => {
+            // seven rows of cards under the sun
+            let mut v = rays(150.0, 98.0, 38.0, 74.0, 32);
+            v += &format!(r##"<circle cx="150" cy="98" r="31" fill="url(#gs)"/>{}"##, gold("M114 98a36 36 0 1 0 72 0a36 36 0 1 0 -72 0", 1.0, 0.7));
+            for r in 0..7 {
+                for c in 0..=r {
+                    v += &card(150.0 - (r + 1) as f32 * 15.0 + c as f32 * 30.0 + 1.5, 150.0 + r as f32 * 24.0, 27.0, 38.0, r == 6);
+                }
+            }
+            v
+        }
+        _ => {
+            // three peaks, ridge behind ridge, on their row of cards
+            let mut v = format!(r##"<path d="M193 72a27 27 0 1 0 18 46a31 31 0 0 1 -18 -46z" fill="url(#gs)"/>"##);
+            for (x, y) in [(70.0, 84.0), (104.0, 118.0), (92.0, 62.0), (238.0, 128.0), (142.0, 74.0), (60.0, 140.0)] {
+                v += &format!(r##"<path d="M{x} {}l1.8 4.2 4.2 1.8 -4.2 1.8 -1.8 4.2 -1.8 -4.2 -4.2 -1.8 4.2 -1.8z" fill="url(#gs)"/>"##, y - 6.0);
+            }
+            for (x, top, half) in [(84.0, 196.0, 52.0), (216.0, 196.0, 52.0), (150.0, 142.0, 74.0)] {
+                let base = 282.0;
+                v += &format!(r##"<path d="M{x} {top}L{} {base}L{} {base}z" fill="url(#dark)"/>"##, x + half, x - half);
+                let n = 6;
+                for i in 0..n {
+                    let f = i as f32 / n as f32;
+                    let ty = top + (base - top) * f;
+                    let hw = half * (1.0 - f);
+                    v += &gold(&format!("M{} {base}L{x} {ty}L{} {base}", x - hw, x + hw), if i == 0 { 2.4 } else { 1.0 }, if i == 0 { 1.0 } else { 0.62 });
+                }
+                // snow
+                let s = (base - top) * 0.24;
+                let hw = half * 0.24;
+                v += &format!(r##"<path d="M{x} {top}L{} {}L{} {}L{x} {}L{} {}L{} {}z" fill="url(#gs)"/>"##, x + hw, top + s, x + hw * 0.4, top + s * 0.78, top + s * 1.12, x - hw * 0.4, top + s * 0.78, x - hw, top + s);
+            }
+            for c in 0..10 {
+                v += &card(46.0 + c as f32 * 21.0, 292.0, 19.0, 27.0, true);
+            }
+            v
+        }
+    };
+    // corners: the game's mark, right way up at both ends
+    let mark = match k {
+        0 => suit(0, 0.0, 0.0, 19.0),
+        1 => r##"<path d="M0 -9L10 8L-10 8z" fill="url(#gs)"/>"##.to_string(),
+        _ => r##"<path d="M-11 8L-5 -3L-2 1L2 -9L11 8z" fill="url(#gs)"/>"##.to_string(),
+    };
+    let corners: String = [(37.0, 39.0, 0), (263.0, 39.0, 0), (37.0, 361.0, 180), (263.0, 361.0, 180)].iter().map(|(x, y, r)| format!(r##"<g transform="translate({x} {y}) rotate({r})">{mark}</g>"##)).collect();
+    let frame = |i: f32, n: f32| format!("M{} {i}H{}L{} {}V{}L{} {}H{}L{i} {}V{}z", i + n, 300.0 - i - n, 300.0 - i, i + n, 400.0 - i - n, 300.0 - i - n, 400.0 - i, i + n, 400.0 - i - n, i + n);
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400"><defs>
+<radialGradient id="bg" cx="0.5" cy="0.32" r="0.85"><stop offset="0" stop-color="{hi}"/><stop offset="0.5" stop-color="{mid}"/><stop offset="1" stop-color="{lo}"/></radialGradient>
+<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="20" y1="10" x2="280" y2="390"><stop offset="0" stop-color="#fff0be"/><stop offset="0.22" stop-color="#e2b75c"/><stop offset="0.42" stop-color="#fbe3a0"/><stop offset="0.62" stop-color="#b98230"/><stop offset="0.82" stop-color="#f6d98f"/><stop offset="1" stop-color="#a8721f"/></linearGradient>
+<linearGradient id="gs" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#fff3c9"/><stop offset="0.5" stop-color="#e6bb60"/><stop offset="1" stop-color="#b57c28"/></linearGradient>
+<linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{mid}"/><stop offset="1" stop-color="{lo}"/></linearGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0.9"><stop offset="0" stop-color="#fff" stop-opacity="0.20"/><stop offset="0.34" stop-color="#fff" stop-opacity="0.03"/><stop offset="0.36" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs><rect x="1" y="1" width="298" height="398" rx="20" fill="url(#bg)"/>
+<rect x="2.2" y="2.2" width="295.6" height="395.6" rx="19" fill="none" stroke="url(#g)" stroke-width="3"/>{}{}{art}{corners}
+<rect x="3.5" y="3.5" width="293" height="393" rx="17.5" fill="url(#sheen)"/></svg>"##,
+        gold(&frame(13.0, 42.0), 1.8, 1.0),
+        gold(&frame(18.0, 42.0), 0.8, 0.6),
+    )
 }
 
 #[cfg(test)]
@@ -626,7 +748,7 @@ mod icon_export {
         let dir = std::env::var("ICON_OUT").expect("ICON_OUT");
         std::fs::write(format!("{dir}/tstrio.svg"), super::logo_svg()).unwrap();
         for s in [16u32, 32, 48, 64, 128, 256, 512] {
-            std::fs::write(format!("{dir}/{s}.rgba"), super::rasterize(&super::logo_svg(), s, s)).unwrap();
+            std::fs::write(format!("{dir}/{s}.rgba"), super::rasterize(&super::logo_icon_svg(s), s, s)).unwrap();
         }
     }
 }
@@ -668,5 +790,193 @@ mod art_sheet {
         let mut v = format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n").into_bytes();
         v.extend_from_slice(px);
         v
+    }
+}
+
+// ---------- prebuilt art (web) ----------
+//
+// Drawing the card and table art takes seconds on a tablet, so the web build draws
+// it once at build time (`export_prebuilt` below, run by packaging/web/build.sh)
+// into art.bin, which the game loads at start-up. Anything not in it (or wanted
+// at a size far from the stored one) is still drawn on the spot.
+
+/// Names an SVG in art.bin (FNV-1a).
+pub fn svg_key(svg: &str) -> u64 {
+    svg.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// What the web build stores, at the largest size the game asks for on a tablet.
+/// `true` = art-extra.bin, fetched after the game has started (other felts, and
+/// the compact faces small screens use); the rest is in art.bin, loaded first.
+pub fn prebuilt_list() -> Vec<(String, u32, u32, bool)> {
+    let (cw, ch) = (300, 420);
+    let mut v = vec![];
+    for c in 0..52 {
+        v.push((face_svg(c as Card), cw, ch, false));
+        v.push((face_svg_compact(c as Card), cw, ch, true));
+        v.push((face_svg_easy(c as Card), cw, ch, true));
+    }
+    for b in BACKS.iter() {
+        v.push((back_svg(b.key), cw, ch, false));
+    }
+    v.push((shadow_svg(), (cw as f32 * 330.0 / 250.0).round() as u32, (ch as f32 * 430.0 / 350.0).round() as u32, false));
+    for (i, f) in FELTS.iter().enumerate() {
+        v.push((felt_svg(f.key), 512, 512, i > 0));
+    }
+    for k in 0..3 {
+        v.push((tile_svg(k), 900, 1200, false));
+    }
+    v.push((logo_svg(), 256, 256, false));
+    v.push((logo_lockup_svg(), 1160, 370, false));
+    v.extend(crate::intro::art_list().into_iter().map(|(s, w, h)| (s, w, h, false)));
+    v
+}
+
+#[cfg(target_arch = "wasm32")]
+pub mod prebuilt {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        /// svg key -> (width, height, PNG bytes)
+        static ART: RefCell<HashMap<u64, (u32, u32, Vec<u8>)>> = RefCell::new(HashMap::new());
+    }
+
+    /// Takes art.bin: repeated [key u64][width u32][height u32][length u32][PNG], little-endian.
+    pub fn load(bin: &[u8]) {
+        let mut i = 0;
+        let rd = |b: &[u8], at: usize, n: usize| -> u64 { b[at..at + n].iter().rev().fold(0u64, |a, x| (a << 8) | *x as u64) };
+        ART.with(|a| {
+            let mut a = a.borrow_mut();
+            while i + 20 <= bin.len() {
+                let (key, w, h, len) = (rd(bin, i, 8), rd(bin, i + 8, 4) as u32, rd(bin, i + 12, 4) as u32, rd(bin, i + 16, 4) as usize);
+                i += 20;
+                if i + len > bin.len() {
+                    break;
+                }
+                a.insert(key, (w, h, bin[i..i + len].to_vec()));
+                i += len;
+            }
+        });
+    }
+
+    /// The stored picture resized to w x h, if there is one and it isn't much
+    /// smaller than wanted (blurry).
+    pub fn get(svg: &str, w: u32, h: u32) -> Option<Vec<u8>> {
+        let (sw, sh, png) = ART.with(|a| a.borrow().get(&super::svg_key(svg)).cloned())?;
+        if w > sw * 5 / 4 || h > sh * 5 / 4 {
+            return None;
+        }
+        let img = macroquad::texture::Image::from_file_with_format(&png, Some(macroquad::prelude::ImageFormat::Png)).ok()?;
+        if (img.width as u32, img.height as u32) != (sw, sh) {
+            return None;
+        }
+        Some(super::resample(&img.bytes, sw, sh, w, h))
+    }
+}
+
+/// Resizes straight-alpha RGBA: averages every source pixel under each new one
+/// (shrinking) or blends the nearest four (growing), in premultiplied alpha so
+/// edges don't darken.
+pub fn resample(src: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Vec<u8> {
+    if (sw, sh) == (dw, dh) {
+        return src.to_vec();
+    }
+    let at = |x: usize, y: usize| -> [f32; 4] {
+        let i = (y * sw as usize + x) * 4;
+        let a = src[i + 3] as f32 / 255.0;
+        [src[i] as f32 * a, src[i + 1] as f32 * a, src[i + 2] as f32 * a, a]
+    };
+    // the source pixels (and how much of each) under destination column/row d
+    let spans = |s: u32, d: u32| -> Vec<Vec<(usize, f32)>> {
+        let k = s as f32 / d as f32;
+        (0..d)
+            .map(|o| {
+                if k <= 1.0 {
+                    let c = ((o as f32 + 0.5) * k - 0.5).clamp(0.0, (s - 1) as f32);
+                    let (i, f) = (c.floor() as usize, c.fract());
+                    vec![(i, 1.0 - f), ((i + 1).min(s as usize - 1), f)]
+                } else {
+                    let (a, b) = (o as f32 * k, (o as f32 + 1.0) * k);
+                    let mut v = vec![];
+                    let mut x = a.floor();
+                    while x < b {
+                        let w = (b.min(x + 1.0) - a.max(x)) / k;
+                        if w > 0.0 {
+                            v.push(((x as usize).min(s as usize - 1), w));
+                        }
+                        x += 1.0;
+                    }
+                    v
+                }
+            })
+            .collect()
+    };
+    let (xs, ys) = (spans(sw, dw), spans(sh, dh));
+    let mut out = vec![0u8; (dw * dh * 4) as usize];
+    for (y, yspan) in ys.iter().enumerate() {
+        for (x, xspan) in xs.iter().enumerate() {
+            let mut acc = [0f32; 4];
+            for &(sy, wy) in yspan {
+                for &(sx, wx) in xspan {
+                    let p = at(sx, sy);
+                    for c in 0..4 {
+                        acc[c] += p[c] * wx * wy;
+                    }
+                }
+            }
+            let o = (y * dw as usize + x) * 4;
+            let a = acc[3].clamp(0.0, 1.0);
+            for c in 0..3 {
+                out[o + c] = if a > 0.0 { (acc[c] / a).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            }
+            out[o + 3] = (a * 255.0).round() as u8;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod prebuilt_export {
+    /// Writes art.bin and art-extra.bin for the web build into the folder $ART_DIR
+    /// (see prebuilt_list).
+    #[test]
+    #[ignore]
+    fn export_prebuilt() {
+        let dir = std::path::PathBuf::from(std::env::var("ART_DIR").expect("ART_DIR"));
+        let (mut core, mut extra) = (vec![], vec![]);
+        let mut seen = std::collections::HashSet::new();
+        for (svg, w, h, later) in super::prebuilt_list() {
+            let key = super::svg_key(&svg);
+            if !seen.insert(key) {
+                continue;
+            }
+            let tree = resvg::usvg::Tree::from_str(&svg, super::options()).unwrap();
+            let size = tree.size();
+            let mut pm = resvg::tiny_skia::Pixmap::new(w, h).unwrap();
+            resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height()), &mut pm.as_mut());
+            let png = pm.encode_png().unwrap();
+            let bin = if later { &mut extra } else { &mut core };
+            bin.extend_from_slice(&key.to_le_bytes());
+            bin.extend_from_slice(&w.to_le_bytes());
+            bin.extend_from_slice(&h.to_le_bytes());
+            bin.extend_from_slice(&(png.len() as u32).to_le_bytes());
+            bin.extend_from_slice(&png);
+        }
+        std::fs::write(dir.join("art.bin"), core).unwrap();
+        std::fs::write(dir.join("art-extra.bin"), extra).unwrap();
+    }
+
+    /// Shrinking keeps a flat colour flat and its alpha.
+    #[test]
+    fn resample_keeps_colour() {
+        let src: Vec<u8> = (0..16 * 16).flat_map(|_| [200u8, 100, 50, 128]).collect();
+        for (w, h) in [(5, 7), (16, 16), (30, 20)] {
+            let out = super::resample(&src, 16, 16, w, h);
+            assert_eq!(out.len(), (w * h * 4) as usize);
+            for p in out.chunks(4) {
+                assert!((p[0] as i32 - 200).abs() <= 1 && (p[3] as i32 - 128).abs() <= 1, "{p:?}");
+            }
+        }
     }
 }
