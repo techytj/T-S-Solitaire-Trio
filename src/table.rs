@@ -212,11 +212,11 @@ impl App {
     fn finish_rect(&self) -> Rect {
         let k = if self.prog.settings.easy_read { 1.2 } else { 1.0 };
         let (w, h) = (212.0 * k, 50.0 * k);
-        let y = self.ui.h - tool_bar_h(self.ui.w) - h - 14.0;
+        let y = self.ui.h - tool_bar_h(self.ui.w, self.ui.h) - h - 14.0;
         // in the middle, or to the side the columns leave free
         let clear = |x: f32| self.views.iter().all(|v| v.target.x > x + w + 6.0 || v.target.x + self.geo.w < x - 6.0 || v.target.y + self.geo.h < y - 6.0);
         let mid = (self.ui.w - w) / 2.0;
-        let x = [0.0, 0.5, -0.5, 1.0, -1.0].into_iter().map(|k| mid + k * (mid - 14.0).max(0.0)).find(|&x| clear(x)).unwrap_or(mid);
+        let x = [0.0, 0.5, -0.5, 1.0, -1.0].into_iter().map(|k| mid + k * (mid - 14.0 - self.geo.side).max(0.0)).find(|&x| clear(x)).unwrap_or(mid);
         Rect::new(x, y, w, h)
     }
 
@@ -254,7 +254,7 @@ impl App {
             return;
         }
         // the bottom toolbar takes its own clicks
-        if self.ui.pressed && m.y > self.table_y && m.y < self.ui.h - tool_bar_h(self.ui.w) {
+        if self.ui.pressed && m.y > self.table_y && m.y < self.ui.h - tool_bar_h(self.ui.w, self.ui.h) {
             match self.card_at(m) {
                 None => {
                     let (_, slots) = layout::layout(&p.game, &self.geo);
@@ -420,7 +420,7 @@ impl App {
         let mut rh = if w < 640.0 { 19.0 } else { 24.0 };
         let rect_for = |rh: f32| {
             let pw = rh * 2.9;
-            Rect::new(w - margin - pw, top, pw, rh * 7.0 + rh * 0.5)
+            Rect::new(w - g.side - margin - pw, top, pw, rh * 7.0 + rh * 0.5)
         };
         while rh > 13.0 && cards.iter().any(|c| c.overlaps(&rect_for(rh))) {
             rh -= 1.0;
@@ -464,7 +464,7 @@ impl App {
                 let by = st.y + ty - pad;
                 let bh = g.h + 2.0 * pad + if label { 16.0 } else { 0.0 };
                 let w = self.ui.w;
-                let bh = bh.min(self.ui.h - tool_bar_h(w) - by);
+                let bh = bh.min(self.ui.h - tool_bar_h(w, self.ui.h) - by);
                 self.ui.rect(0.0, by, w, bh, Color::new(0.0, 0.0, 0.0, 0.20));
                 self.ui.rect(0.0, by, w, 1.0, Color::new(0.0, 0.0, 0.0, 0.18));
                 self.ui.rect(0.0, by + bh - 1.0, w, 1.0, Color::new(1.0, 1.0, 1.0, 0.06));

@@ -151,17 +151,32 @@ impl App {
 
         let mut act = None;
         // ---- floating over the felt: back, the game, and the numbers ----
-        let (m, bh) = if small { (10.0, 46.0) } else { (16.0, 54.0) };
+        let (m, bh) = if small || rail_w(w, h) > 0.0 { (10.0, 46.0) } else { (16.0, 54.0) };
         let br = Rect::new(m, m, bh, bh);
         if self.press(br) {
             act = Some(Act::Home);
         }
+        let rail = rail_w(w, h);
         let isz = bh * 0.46;
         self.ui.icon(Icon::Back, br.x + (bh - isz) / 2.0, m + (bh - isz) / 2.0, isz, TEXT);
 
         // the numbers, in one capsule on the right
         let (vs, ls) = if small { (18.0, 11.5) } else { (20.0, 11.5) };
-        let left_edge = if small {
+        let left_edge = if rail > 0.0 {
+            // stacked at the foot of the left rail
+            let (rw, ch) = (rail - m - 4.0, 42.0);
+            let c = Rect::new(m, h - m - 3.0 * ch - 8.0, rw, 3.0 * ch + 8.0);
+            self.panel(c, false);
+            for (i, (l, v)) in [("Score", &score), ("Moves", &moves), ("Time", &time)].into_iter().enumerate() {
+                let y = c.y + 4.0 + i as f32 * ch;
+                if i > 0 {
+                    self.ui.rect(c.x + 16.0, y, rw - 32.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
+                }
+                self.ui.text_c(l, c.x + rw / 2.0, y + 4.0, 11.0, Weight::Medium, MUTED);
+                self.ui.text_c(v, c.x + rw / 2.0, y + 17.0, 17.0, Weight::Semi, if i == 0 { GILT2 } else { TEXT });
+            }
+            c.y
+        } else if small {
             let line = format!("{moves} move{} · {time}", if moves == "1" { "" } else { "s" });
             let cw = self.ui.measure(&line, ls, Weight::Medium).max(self.ui.measure(&score, vs, Weight::Semi)) + 28.0;
             let c = Rect::new(w - m - cw, m, cw, bh);
@@ -194,20 +209,51 @@ impl App {
         let (l1, l2) = match goal {
             Some(g) => g,
             None if parts.len() > at => (parts[..at].join(" · "), parts[at..].join(" · ")),
-            None => (sub.clone(), level),
+            None => (sub.clone(), level.clone()),
         };
-        let (s1, s2) = if small { (14.0, 11.5) } else { (15.5, 12.5) };
-        let r = bh * 0.29;
-        let room = left_edge - 8.0 - (br.right() + 8.0) - (2.0 * r + 36.0);
-        let (l1, l2) = (self.fit(&l1, room, s1), self.fit(&l2, room, s2));
-        let tw = self.ui.measure(&l1, s1, Weight::Semi).max(self.ui.measure(&l2, s2, Weight::Medium));
-        let chip = Rect::new(br.right() + 8.0, m, tw + 2.0 * r + 36.0, bh);
-        self.panel(chip, false);
         let (_, _, _, la, lb) = TILE_COLORS[ki];
-        self.level_orb(chip.x + 12.0 + r, m + bh / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
-        let tx = chip.x + 2.0 * r + 22.0;
-        self.ui.text(&l1, tx, m + bh / 2.0 - s1 * 1.22, s1, Weight::Semi, TEXT);
-        self.ui.text(&l2, tx, m + bh / 2.0 + 3.0, s2, Weight::Medium, MUTED);
+        let r = bh * 0.29;
+        let (s1, s2) = if small { (14.0, 11.5) } else { (15.5, 12.5) };
+        if rail > 0.0 {
+            // the level beside Back, and the rules under them
+            let rw = rail - m - 4.0;
+            self.level_orb(m + rw - r - 6.0, m + bh / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
+            let mut lines: Vec<(String, f32, Weight, Color)> = Vec::new();
+            for part in l1.split(" · ") {
+                let c = if lines.is_empty() { TEXT } else { MUTED };
+                let (s, wt) = if lines.is_empty() { (13.5, Weight::Semi) } else { (12.0, Weight::Medium) };
+                lines.extend(self.ui.wrap(part, rw - 16.0, s, wt).into_iter().map(|t| (t, s, wt, c)));
+            }
+            if l2 != level {
+                for part in l2.split(" · ") {
+                    lines.extend(self.ui.wrap(part, rw - 16.0, 12.0, Weight::Medium).into_iter().map(|t| (t, 12.0, Weight::Medium, MUTED)));
+                }
+            }
+            let top = m + bh + 8.0;
+            let lh = 17.0;
+            // (as many lines as fit above the numbers)
+            lines.truncate(((left_edge - 8.0 - top - 16.0) / lh).max(1.0) as usize);
+            let c = Rect::new(m, top, rw, lines.len() as f32 * lh + 16.0);
+            self.panel(c, false);
+            for (i, (t, s, wt, col)) in lines.iter().enumerate() {
+                self.ui.text_c(t, c.x + rw / 2.0, c.y + 8.0 + i as f32 * lh, *s, *wt, *col);
+            }
+        } else {
+            let room = left_edge - 8.0 - (br.right() + 8.0) - (2.0 * r + 36.0);
+            // a rule too long for the chip gets the second line to itself
+            let (l1, l2) = match l1.split_once(" · ") {
+                Some((a, b)) if rail == 0.0 && self.ui.measure(&l1, s1, Weight::Semi) > room => (a.to_string(), b.to_string()),
+                _ => (l1, l2),
+            };
+            let (l1, l2) = (self.fit(&l1, room, s1), self.fit(&l2, room, s2));
+            let tw = self.ui.measure(&l1, s1, Weight::Semi).max(self.ui.measure(&l2, s2, Weight::Medium));
+            let chip = Rect::new(br.right() + 8.0, m, tw + 2.0 * r + 36.0, bh);
+            self.panel(chip, false);
+            self.level_orb(chip.x + 12.0 + r, m + bh / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
+            let tx = chip.x + 2.0 * r + 22.0;
+            self.ui.text(&l1, tx, m + bh / 2.0 - s1 * 1.22, s1, Weight::Semi, TEXT);
+            self.ui.text(&l2, tx, m + bh / 2.0 + 3.0, s2, Weight::Medium, MUTED);
+        }
         self.hud_seen.clear();
         for (label, val) in [("SCORE", &score), ("TIME", &time), ("MOVES", &moves)] {
             self.hud_seen.push(format!("{label} {val}"));
@@ -215,7 +261,7 @@ impl App {
 
         // ---- the dock: start and guidance, taking back, everything else ----
         let gap = if small { 8.0 } else { 14.0 };
-        let dh = tool_bar_h(w) - gap - 8.0;
+        let dh = tool_bar_h(w, h) - gap - 8.0;
         // daily challenges and events are played unaided: no Solver, no Hint
         let guided = self.guided();
         let items: [(usize, Icon, &str, bool); 6] = [
@@ -228,15 +274,25 @@ impl App {
         ];
         let items: Vec<_> = items.into_iter().filter(|it| guided || !matches!(it.0, 1 | 2)).collect();
         let dw = (w - 2.0 * gap).min(items.len() as f32 * 98.0 + 12.0);
-        let dock = Rect::new((w - dw) / 2.0, h - gap - dh, dw, dh);
+        let n = items.len() as f32;
+        let dock = if rail > 0.0 {
+            let dh = (h - 2.0 * m).min(n * 66.0 + 12.0);
+            Rect::new(w - rail + 14.0, (h - dh) / 2.0, rail - m - 14.0, dh)
+        } else {
+            Rect::new((w - dw) / 2.0, h - gap - dh, dw, dh)
+        };
         self.panel(dock, false);
-        let cw = (dw - 12.0) / items.len() as f32;
+        let (cw, dh) = if rail > 0.0 { (dock.w, (dock.h - 12.0) / n) } else { ((dw - 12.0) / n, dh) };
         let isz = if small { 23.0 } else { 25.0 };
         let lfs = if small { 12.0 } else { 13.0 };
         for (at, (i, icon, label, enabled)) in items.iter().enumerate() {
             let i = *i;
-            let r = Rect::new(dock.x + 6.0 + at as f32 * cw, dock.y, cw, dh);
-            let pill = Rect::new(r.x + 3.0, r.y + 6.0, r.w - 6.0, r.h - 12.0);
+            let (r, inset) = if rail > 0.0 {
+                (Rect::new(dock.x, dock.y + 6.0 + at as f32 * dh, cw, dh), vec2(6.0, 2.0))
+            } else {
+                (Rect::new(dock.x + 6.0 + at as f32 * cw, dock.y, cw, dh), vec2(3.0, 6.0))
+            };
+            let pill = Rect::new(r.x + inset.x, r.y + inset.y, r.w - 2.0 * inset.x, r.h - 2.0 * inset.y);
             let hov = *enabled && self.ui.hover(r);
             let on = i == 1 && solver_on;
             if on {
@@ -247,7 +303,12 @@ impl App {
             }
             // a hairline between the groups
             if at > 0 && matches!(i, 3 | 5) {
-                self.ui.rect(r.x, r.y + 18.0, 1.0, r.h - 36.0, Color::new(1.0, 1.0, 1.0, 0.13));
+                let c = Color::new(1.0, 1.0, 1.0, 0.13);
+                if rail > 0.0 {
+                    self.ui.rect(r.x + 18.0, r.y, r.w - 36.0, 1.0, c);
+                } else {
+                    self.ui.rect(r.x, r.y + 18.0, 1.0, r.h - 36.0, c);
+                }
             }
             let a = if *enabled { 1.0 } else { 0.32 };
             let cy = r.y + (dh - isz - lfs * 1.25 - 2.0) / 2.0;
@@ -500,7 +561,7 @@ impl App {
                 next = Some(Modal::Achievements { tab: t });
             }
             Modal::Calendar { y, m: mo, sel } => {
-                let (r, close) = self.dialog("Daily challenges", 560.0, 860.0, true);
+                let (r, close) = self.dialog("Daily challenges", if rail_w(self.ui.w, self.ui.h) > 0.0 { 800.0 } else { 560.0 }, 744.0, true);
                 keep &= !close;
                 let (mut yy, mut mm, mut s) = (*y, *mo, *sel);
                 self.calendar_body(r, &mut yy, &mut mm, &mut s, &mut act);
@@ -893,8 +954,8 @@ impl App {
         let items = [
             (Icon::Trophy, format!("{}", lv.level), "Player level"),
             (Icon::Hint, fmt_num(self.prog.xp as i64), "Total XP"),
-            (Icon::Trophy, format!("{}", self.prog.event_trophies), "Event trophies"),
-            (Icon::Crown, format!("{}", self.prog.crown_count()), "Daily crowns"),
+            (Icon::Trophy, format!("{}", self.prog.event_trophies), if narrow { "Trophies" } else { "Event trophies" }),
+            (Icon::Crown, format!("{}", self.prog.crown_count()), if narrow { "Crowns" } else { "Daily crowns" }),
             (Icon::Calendar, format!("{}", self.prog.perfect_days(ty, tm)), "Perfect days"),
             (Icon::Medal, format!("{unlocked}/{}", ACHIEVEMENTS.len()), "Victories"),
         ];
@@ -953,14 +1014,30 @@ impl App {
         let cols = if r.w >= 560.0 { 2 } else { 1 };
         let gap = 12.0;
         let cw = (r.w - gap * (cols as f32 - 1.0)) / cols as f32;
-        let rh = 92.0;
-        let content = list.len().div_ceil(cols) as f32 * (rh + 10.0);
+        // each row is as tall as its longest description needs
+        let descs: Vec<Vec<String>> = list
+            .iter()
+            .map(|a| {
+                let d = if self.prog.achievements.contains_key(a.id) { a.earned_desc() } else { a.desc.to_string() };
+                self.ui.wrap(&d, cw - 94.0, 12.5, Weight::Regular)
+            })
+            .collect();
+        let mut content = 0.0;
+        let rows: Vec<(f32, f32)> = descs
+            .chunks(cols)
+            .map(|c| {
+                let rh = 92.0 + (c.iter().map(|l| l.len()).max().unwrap_or(1).max(1) - 1) as f32 * 17.0;
+                content += rh + 10.0;
+                (content - rh - 10.0, rh)
+            })
+            .collect();
         self.scroll_area(area, content);
         self.ui.clip(Some(area));
         let today = self.today;
         for (i, a) in list.iter().enumerate() {
             let x = r.x + (i % cols) as f32 * (cw + gap);
-            let y = area.y + (i / cols) as f32 * (rh + 10.0) - self.modal_scroll;
+            let (ry, rh) = rows[i / cols];
+            let y = area.y + ry - self.modal_scroll;
             if y > area.bottom() || y + rh < area.y {
                 continue;
             }
@@ -1006,9 +1083,9 @@ impl App {
             let tw = cw - 80.0 - 14.0;
             let name = self.fit(a.name, tw - pw - 8.0, 15.0);
             self.ui.text(&name, tx, y + 13.0, 15.0, Weight::Semi, if got { TEXT } else { Color::new(1.0, 1.0, 1.0, 0.75) });
-            let d = if got { a.earned_desc() } else { a.desc.to_string() };
-            let d = self.fit(&d, tw, 12.5);
-            self.ui.text(&d, tx, y + 37.0, 12.5, Weight::Regular, MUTED);
+            for (k, d) in descs[i].iter().enumerate() {
+                self.ui.text(d, tx, y + 37.0 + k as f32 * 17.0, 12.5, Weight::Regular, MUTED);
+            }
             let ly = y + rh - 26.0;
             if let Some(t) = when {
                 let date = crate::web::local(t as i64).map(|d| d.format("%b %-d, %Y").to_string()).unwrap_or_default();
@@ -1031,6 +1108,10 @@ impl App {
 
     fn calendar_body(&mut self, r: Rect, yy: &mut i32, mm: &mut u32, sel: &mut Date, act: &mut Option<Act>) {
         let today = self.today;
+        // a phone held sideways: the month on the left, the chosen day on the right
+        let two = rail_w(self.ui.w, self.ui.h) > 0.0;
+        let full = r;
+        let r = if two { Rect::new(r.x, r.y - 6.0, r.w * 0.45, r.h + 6.0) } else { r };
         let first = Date { y: *yy, m: *mm, d: 1 };
         // month header
         let title = format!("{} {}", first.month_name(), first.y);
@@ -1063,8 +1144,9 @@ impl App {
         let dim = first.days_in_month();
         let weeks_n = (start + dim as usize).div_ceil(7) as f32;
         // leave room below the grid for the badge line and the day's three challenges
-        let room = r.bottom() - y - 12.0 - 28.0 - 26.0 - season::CHALLENGES_PER_DAY as f32 * 44.0;
-        let ch = (room / weeks_n - 6.0).min(cell * 0.8).clamp(30.0, 48.0);
+        let room = r.bottom() - y - if two { 0.0 } else { 12.0 + 28.0 + 26.0 + season::CHALLENGES_PER_DAY as f32 * 44.0 };
+        let ch = (room / weeks_n - 6.0).min(cell * 0.8).clamp(24.0, 48.0);
+        let tight = ch < 36.0;
         for day in 1..=dim {
             let idx = start + day as usize - 1;
             let (c, rr) = (idx % 7, idx / 7);
@@ -1082,13 +1164,13 @@ impl App {
             if is_today {
                 self.ui.rrect_line(rect.x, rect.y, rect.w, rect.h, 12.0, 1.5, GILT);
             }
-            self.ui.text_c(&day.to_string(), rect.x + rect.w / 2.0, rect.y + 7.0, 14.0, Weight::Medium, if future { Color::new(1.0, 1.0, 1.0, 0.28) } else { TEXT });
+            self.ui.text_c(&day.to_string(), rect.x + rect.w / 2.0, rect.y + if tight { 2.0 } else { 7.0 }, if tight { 13.0 } else { 14.0 }, Weight::Medium, if future { Color::new(1.0, 1.0, 1.0, 0.28) } else { TEXT });
             // one dot per daily challenge
             let n = season::CHALLENGES_PER_DAY;
             for k in 0..n {
                 let dx = rect.x + rect.w / 2.0 + (k as f32 - (n as f32 - 1.0) / 2.0) * 7.0;
                 let c = if k < done { GILT2 } else { Color::new(1.0, 1.0, 1.0, if future { 0.06 } else { 0.16 }) };
-                self.ui.circle(dx, rect.y + ch - 10.0, 2.4, c);
+                self.ui.circle(dx, rect.y + ch - if tight { 5.5 } else { 10.0 }, if tight { 1.8 } else { 2.4 }, c);
             }
             if event_won {
                 self.ui.circle(rect.x + rect.w - 8.0, rect.y + 8.0, 3.5, rgba("#a77bff", 1.0));
@@ -1105,6 +1187,12 @@ impl App {
         }
         let weeks = (start + dim as usize).div_ceil(7);
         y += weeks as f32 * (ch + 6.0) + 12.0;
+        let r = if two {
+            y = full.y + 4.0;
+            Rect::new(r.right() + 24.0, full.y, full.w - r.w - 24.0, full.h)
+        } else {
+            r
+        };
         // monthly badge progress
         let pd = self.prog.perfect_days(*yy, *mm);
         let needs = season::badge_needs(*yy, *mm);
@@ -1121,6 +1209,10 @@ impl App {
             None => format!("{have} · every day perfect"),
         };
         self.ui.icon(Icon::Medal, r.x, y - 2.0, 18.0, if badge.is_some() { GILT2 } else { MUTED });
+        let line = match next {
+            Some((n, name)) if self.ui.measure(&line, 12.5, Weight::Medium) > r.w - 26.0 => format!("{pd} perfect days · {} more for {name}", n.saturating_sub(pd)),
+            _ => line,
+        };
         let line = self.fit(&line, r.w - 26.0, 12.5);
         self.ui.text(&line, r.x + 26.0, y, 12.5, Weight::Medium, MUTED);
         y += 28.0;
@@ -1139,12 +1231,22 @@ impl App {
             self.ui.circle(r.x + 18.0, y + (rh - 6.0) / 2.0, 6.0, if done { GILT2 } else { tc });
             // the APK challenge type up front: "Medium Score Challenge · Klondike"
             let mut head = format!("{} · {}", o.title(), o.game.name());
+            let mut goal = o.text.to_string();
+            // (a narrow row keeps the title short and names the deal on the second line)
+            let narrow = r.w < 420.0;
+            if narrow {
+                head = head.replacen(" Challenge", "", 1);
+            }
             if o.difficulty != Difficulty::Easy {
-                head += &format!(" · {} deal", o.difficulty.label());
+                if narrow {
+                    goal += &format!(" · {}", o.difficulty.label());
+                } else {
+                    head += &format!(" · {} deal", o.difficulty.label());
+                }
             }
             let head = self.fit(&head, r.w - 34.0 - 96.0, 13.5);
             self.ui.text(&head, r.x + 34.0, y + 5.0, 13.5, Weight::Semi, TEXT);
-            let goal = self.fit(&format!("{} · Lv {}", o.text, lv[o.slot() as usize]), r.w - 34.0 - 100.0, 11.5);
+            let goal = self.fit(&format!("{goal} · Lv {}", lv[o.slot() as usize]), r.w - 34.0 - 100.0, 11.5);
             self.ui.text(&goal, r.x + 34.0, y + 24.0, 11.5, Weight::Regular, MUTED);
             let br = Rect::new(r.x + r.w - 88.0, y + (rh - 6.0 - 30.0) / 2.0, 80.0, 30.0);
             if done {

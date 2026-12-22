@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.1" date="2026-12-22">
+      <description><p>Much bigger cards on a phone held sideways, daily challenges that fit the screen, and text that is no longer cut off.</p></description>
+    </release>
     <release version="2.5.0" date="2026-12-22">
       <description><p>A new home screen, a Solver that can take you back to where a game can still be won, up to three players, 86 victories, easy-read cards, recorded card sounds, and richer textures and animation.</p></description>
     </release>

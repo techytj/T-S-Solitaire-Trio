@@ -45,6 +45,8 @@ pub struct Geo {
     pub gap: f32,
     pub pad: f32,
     pub width: f32,
+    /// kept clear at the left and right edge (the controls of a sideways phone)
+    pub side: f32,
     pub height: f32,
     pub x0: f32,
     pub top_y: f32,
@@ -77,29 +79,30 @@ fn clamp(v: f32, a: f32, b: f32) -> f32 {
     v.max(a).min(b)
 }
 
+/// `side` is kept clear of cards at both the left and right edge.
 /// `compact` and `mirror` are the Klondike layout options (ignored by the other games).
-pub fn geometry(g: &Game, width: f32, height: f32, compact: bool, mirror: bool, easy: bool) -> Geo {
+pub fn geometry(g: &Game, width: f32, side: f32, height: f32, compact: bool, mirror: bool, easy: bool) -> Geo {
     let pad = clamp(width * 0.014, 6.0, 18.0);
     match g {
         Game::Klondike(_) => {
             // Classic: roomy columns; Compact: tight columns, so cards can be larger
             let (gap_k, rows, row_gap) = if compact { (0.06, 3.2, 3.0) } else { (0.14, 3.6, 1.6) };
-            let w = ((width - 2.0 * pad) / (7.0 + 6.0 * gap_k)).min((height - 2.0 * pad) / (1.4 * rows)).min(132.0);
+            let w = ((width - 2.0 * (pad + side)) / (7.0 + 6.0 * gap_k)).min((height - 2.0 * pad) / (1.4 * rows)).min(132.0);
             let h = w * 1.4;
             let gap = w * gap_k;
             let x0 = (width - (7.0 * w + 6.0 * gap)) / 2.0;
-            Geo { w, h, gap, pad, width, height, x0, top_y: pad, tab_y: pad + h + gap * row_gap, compact, mirror, easy, ..Default::default() }
+            Geo { w, h, gap, pad, width, side, height, x0, top_y: pad, tab_y: pad + h + gap * row_gap, compact, mirror, easy, ..Default::default() }
         }
         Game::Pyramid(_) => {
-            let w = ((width - 2.0 * pad) / 7.75).min((height - 2.0 * pad) / (1.4 * 4.75)).min(128.0);
+            let w = ((width - 2.0 * (pad + side)) / 7.75).min((height - 2.0 * pad) / (1.4 * 4.75)).min(128.0);
             let h = w * 1.4;
-            Geo { w, h, pad, width, height, sx: w * 1.1, dy: h * 0.43, ..Default::default() }
+            Geo { w, h, pad, width, side, height, sx: w * 1.1, dy: h * 0.43, ..Default::default() }
         }
         Game::Tripeaks(_) => {
             let k = if width < 600.0 { 0.94 } else { 1.025 };
-            let w = ((width - 2.0 * pad) / (9.0 * k + 1.05)).min((height - 2.0 * pad) / (1.4 * 3.9)).min(118.0);
+            let w = ((width - 2.0 * (pad + side)) / (9.0 * k + 1.05)).min((height - 2.0 * pad) / (1.4 * 3.9)).min(118.0);
             let h = w * 1.4;
-            Geo { w, h, pad, width, height, sx: w * k, dy: h * 0.5, ..Default::default() }
+            Geo { w, h, pad, width, side, height, sx: w * k, dy: h * 0.5, ..Default::default() }
         }
     }
 }
@@ -232,7 +235,7 @@ pub fn layout(game: &Game, g: &Geo) -> (Vec<CardPos>, Vec<Slot>) {
             let by = y0 + peaks_h + h * 0.45;
             let waste_x = g.width / 2.0 + w * 0.15;
             let n = st.stock.len();
-            let off = (w * 0.13).min((g.width / 2.0 - w * 1.4 - g.pad - w) / (n.max(2) - 1) as f32).max(0.0);
+            let off = (w * 0.13).min((g.width / 2.0 - w * 1.4 - g.pad - g.side - w) / (n.max(2) - 1) as f32).max(0.0);
             let stock_right = g.width / 2.0 - w * 1.25;
             slots.push(Slot { x: stock_right, y: by, kind: SlotKind::Stock, icon: if n > 0 { SlotIcon::Blank } else { SlotIcon::Empty }, label: format!("{n}") });
             slots.push(Slot { x: waste_x, y: by, kind: SlotKind::Waste, icon: SlotIcon::Blank, label: String::new() });

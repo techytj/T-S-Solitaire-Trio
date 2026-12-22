@@ -25,17 +25,31 @@ pub const CELEBRATE_HOLD: f64 = 0.6;
 pub const CELEBRATE_EXIT_SPREAD: f64 = 0.55;
 pub const CELEBRATE_EXIT_DUR: f64 = 0.75;
 
+/// A phone held sideways has no height to spare: its controls stand in a rail down each
+/// side, this wide, and the cards get the full height between them (0 on other screens).
+pub fn rail_w(w: f32, h: f32) -> f32 {
+    if w >= 640.0 && h < 500.0 {
+        (w * 0.15).clamp(100.0, 124.0)
+    } else {
+        0.0
+    }
+}
+
 /// Height of the floating controls along the top of a game (back, game, score).
-pub fn hud_h(w: f32) -> f32 {
-    if w < 640.0 {
+pub fn hud_h(w: f32, h: f32) -> f32 {
+    if rail_w(w, h) > 0.0 {
+        8.0
+    } else if w < 640.0 {
         66.0
     } else {
         82.0
     }
 }
 /// Height of the floating dock along the bottom of a game, with the gap under it.
-pub fn tool_bar_h(w: f32) -> f32 {
-    if w < 640.0 {
+pub fn tool_bar_h(w: f32, h: f32) -> f32 {
+    if rail_w(w, h) > 0.0 {
+        8.0
+    } else if w < 640.0 {
         76.0
     } else {
         88.0
@@ -930,7 +944,7 @@ impl App {
     pub fn update_geometry(&mut self) {
         let Some(p) = &self.play else { return };
         let (w, h) = (self.ui.w, self.ui.h);
-        let hh = hud_h(w);
+        let hh = hud_h(w, h);
         if (w, h) != self.last_size {
             if self.last_size.0 > 0.0 {
                 self.instant = true;
@@ -941,7 +955,7 @@ impl App {
         self.table_y = hh;
         let s = &self.prog.settings;
         let foot = if matches!(p.game, Game::Klondike(_)) { 0.0 } else { 12.0 };
-        let g = layout::geometry(&p.game, w, h - hh - tool_bar_h(w) - foot, s.k_compact, s.k_right, s.easy_read);
+        let g = layout::geometry(&p.game, w, rail_w(w, h), h - hh - tool_bar_h(w, h) - foot, s.k_compact, s.k_right, s.easy_read);
         if g.compact != self.geo.compact || g.easy != self.geo.easy || g.mirror != self.geo.mirror || (g.w - self.geo.w).abs() > 0.01 || (g.height - self.geo.height).abs() > 0.01 || (g.width - self.geo.width).abs() > 0.01 {
             self.dirty = true;
         }
@@ -1483,7 +1497,7 @@ impl App {
         let (w, h) = (self.ui.w, self.ui.h);
         let (cw, ch) = (self.geo.w, self.geo.h);
         let cx = w / 2.0;
-        let cy = self.table_y + (h - tool_bar_h(w) - self.table_y) / 2.0;
+        let cy = self.table_y + (h - tool_bar_h(w, h) - self.table_y) / 2.0;
         let far = (w * w + h * h).sqrt() * 0.75 + cw.max(ch) * 1.5;
         let now = self.now;
         for (id, v) in self.views.iter_mut().enumerate() {
@@ -1551,7 +1565,7 @@ impl App {
         let forced = self.script.as_ref().and(std::env::var("TSTRIO_CELEBRATION").ok()).and_then(|v| v.parse::<usize>().ok());
         let pattern = forced.map_or_else(|| celebrate::pick(self.last_celebration, rnd()), |p| p % celebrate::COUNT);
         self.last_celebration = pattern;
-        let bottom = h - tool_bar_h(w);
+        let bottom = h - tool_bar_h(w, h);
         let spots = celebrate::spots(pattern, 0.0, self.table_y, w, bottom - self.table_y, self.geo.w, self.geo.h);
         for (id, sp) in spots.iter().enumerate() {
             let to = Vis { x: sp.x - self.geo.w / 2.0, y: sp.y - self.geo.h / 2.0, rot: sp.rot, face: 1.0 };
