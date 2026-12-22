@@ -11,7 +11,9 @@ ZIP=release/TS-Solitaire-Trio-$VERSION-web.zip
 MQ=$(cargo metadata --format-version 1 | python3 -c 'import json,sys; print([p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="macroquad"][0])')
 
 rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
-cargo build --release --locked -p tstrio --target wasm32-unknown-unknown
+# (the build folder's paths are left out of the file; added to .cargo/config.toml's flags)
+cargo build --release --locked -p tstrio --target wasm32-unknown-unknown \
+  --config "target.wasm32-unknown-unknown.rustflags=['--remap-path-prefix=$HOME=/build']"
 
 rm -rf "$OUT" && mkdir -p "$OUT" release
 WASM=target/wasm32-unknown-unknown/release/tstrio.wasm

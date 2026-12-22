@@ -25,24 +25,20 @@ pub const CELEBRATE_HOLD: f64 = 0.6;
 pub const CELEBRATE_EXIT_SPREAD: f64 = 0.55;
 pub const CELEBRATE_EXIT_DUR: f64 = 0.75;
 
-/// Height of the in-game top area: the bar (back, XP, score) plus the line
-/// under it (level on the left, moves and time on the right).
+/// Height of the floating controls along the top of a game (back, game, score).
 pub fn hud_h(w: f32) -> f32 {
-    top_bar_h(w) + if w < 640.0 { 34.0 } else { 44.0 }
-}
-pub fn top_bar_h(w: f32) -> f32 {
     if w < 640.0 {
-        56.0
+        66.0
     } else {
-        64.0
+        82.0
     }
 }
-/// Height of the in-game toolbar along the bottom (New, Solver, Hint, Undo All, Undo, More).
+/// Height of the floating dock along the bottom of a game, with the gap under it.
 pub fn tool_bar_h(w: f32) -> f32 {
     if w < 640.0 {
-        64.0
+        76.0
     } else {
-        74.0
+        88.0
     }
 }
 
@@ -395,7 +391,6 @@ pub struct App {
     pub updater: crate::update::Updater,
     pub selected_level: HashMap<GameKind, Difficulty>,
     /// the Klondike game-type list in the New game box is open
-    pub mode_menu: bool,
     /// choices made in the New game box, applied only when Play is pressed
     pub draft: Option<Draft>,
     /// the intro screen, while it shows at launch
@@ -515,7 +510,6 @@ impl App {
             cards_job: None,
             updater: crate::update::Updater::new(),
             selected_level,
-            mode_menu: false,
             draft: None,
         }
     }
@@ -609,7 +603,6 @@ impl App {
     pub fn open_modal(&mut self, m: Modal) {
         self.modal = Some(m);
         self.modal_scroll = 0.0;
-        self.mode_menu = false;
         self.draft = None;
         // a click that was already under way when the dialog opened must not close it
         self.modal_press = self.ui.press_id;

@@ -672,6 +672,10 @@ impl App {
     }
 
     fn draw_toasts(&mut self) {
+        // the win screen lists these itself, and its buttons must stay clear
+        if matches!(self.modal, Some(Modal::Win(_))) {
+            return;
+        }
         let now = self.now;
         // (at the foot of the screen while a box is open, clear of its title)
         let mut y = if self.modal.is_some() { self.ui.h - 70.0 - 66.0 * (self.toasts.len().max(1) - 1) as f32 } else if self.home || self.play.is_none() { 20.0 } else { self.table_y + 10.0 };
@@ -909,7 +913,6 @@ impl App {
                                 "newgame" => self.open_modal(Modal::NewGame(GameKind::Klondike)),
                                 "newgame-modes" => {
                                     self.open_modal(Modal::NewGame(GameKind::Klondike));
-                                    self.mode_menu = true;
                                 }
                                 "confirmnew" => {
                                     if let Some(m) = self.play.as_ref().unwrap().game.hint() {

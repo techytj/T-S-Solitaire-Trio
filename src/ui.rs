@@ -242,24 +242,6 @@ impl Ui {
         draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });
     }
 
-    /// A walnut rail with a lit gold edge along its bottom (or top).
-    pub fn rail(&self, r: Rect, edge_below: bool) {
-        self.tile(&self.mat.wood, r, 900.0, WHITE);
-        let (dark, clear) = (Color::new(0.0, 0.0, 0.0, 0.42), Color::new(0.0, 0.0, 0.0, 0.0));
-        let gloss = Color::new(1.0, 0.92, 0.78, 0.10);
-        self.rrect_grad(r.x, r.y, r.w, r.h * 0.5, 0.0, gloss, with_alpha(gloss, 0.0));
-        self.rrect_grad(r.x, r.y + r.h * 0.45, r.w, r.h * 0.55, 0.0, clear, dark);
-        let y = if edge_below { r.bottom() - 2.0 } else { r.y };
-        self.rrect_grad(r.x, y, r.w, 2.0, 0.0, rgba("#f3d58a", 1.0), rgba("#8d6420", 1.0));
-        // the shadow it throws on the table
-        let sh = Color::new(0.0, 0.0, 0.0, 0.38);
-        if edge_below {
-            self.rrect_grad(r.x, r.bottom(), r.w, 9.0, 0.0, sh, clear);
-        } else {
-            self.rrect_grad(r.x, r.y - 7.0, r.w, 7.0, 0.0, clear, sh);
-        }
-    }
-
     /// A soft gold glow round a card-shaped rectangle.
     pub fn glow(&self, r: Rect, rad: f32, c: Color) {
         for (g, a) in [(7.0, 0.14), (5.0, 0.22), (3.5, 0.40)] {
@@ -462,10 +444,26 @@ impl Ui {
         self.rrect(r.x, r.y, r.w, r.h, r.h / 2.0, Color::new(0.0, 0.0, 0.0, 0.28));
         self.rrect_line(r.x, r.y, r.w, r.h, r.h / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
         let n = items.len() as f32;
+        // equal cells, unless a name needs more room: then each gets its share
+        let mut size = ((r.h - 6.0) * 0.46).clamp(11.0, 15.0);
+        let need = |u: &Ui, size: f32| items.iter().map(|it| u.measure(it, size, Weight::Medium)).collect::<Vec<f32>>();
+        let mut widths = need(self, size);
+        while widths.iter().sum::<f32>() + n * 9.0 > r.w - 6.0 && size > 10.0 {
+            size -= 0.5;
+            widths = need(self, size);
+        }
         let iw = (r.w - 6.0) / n;
+        let cells: Vec<f32> = if widths.iter().all(|w| w + 8.0 <= iw) {
+            vec![iw; items.len()]
+        } else {
+            let spare = (r.w - 6.0 - widths.iter().sum::<f32>()) / n;
+            widths.iter().map(|w| w + spare).collect()
+        };
+        let mut cx = r.x + 3.0;
         let mut out = None;
         for (i, it) in items.iter().enumerate() {
-            let cell = Rect::new(r.x + 3.0 + i as f32 * iw, r.y + 3.0, iw, r.h - 6.0);
+            let cell = Rect::new(cx, r.y + 3.0, cells[i], r.h - 6.0);
+            cx += cells[i];
             let hov = self.hover(cell);
             if hov {
                 self.hand = true;
@@ -475,7 +473,6 @@ impl Ui {
             } else if hov {
                 self.rrect(cell.x, cell.y, cell.w, cell.h, cell.h / 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
             }
-            let size = (cell.h * 0.46).clamp(11.0, 15.0);
             self.text_c(it, cell.x + cell.w / 2.0, cell.y + (cell.h - size * 1.2) / 2.0 + 1.0, size, Weight::Medium, if i == sel { INK } else { MUTED });
             if self.click(cell) {
                 out = Some(i);

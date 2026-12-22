@@ -6,13 +6,10 @@ use macroquad::prelude::*;
 
 /// Side of the square overlay tiles, in texels.
 pub const TILE: usize = 512;
-const WOOD_W: usize = 1024;
-const WOOD_H: usize = 128;
 
 pub struct Materials {
     pub felt: Texture2D,
     pub leather: Texture2D,
-    pub wood: Texture2D,
     pub metal: Texture2D,
 }
 
@@ -115,28 +112,6 @@ fn leather() -> Vec<u8> {
     emboss(&h, n, n, 0.30, 0.20)
 }
 
-/// Dark walnut, its grain running along the length.
-fn wood() -> Vec<u8> {
-    let (w, h) = (WOOD_W, WOOD_H);
-    let mut out = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let (fx, fy) = (x as f32, y as f32);
-            let sway = noise(fx / 128.0, fy / 32.0, 8, 4, 41) * 14.0 + noise(fx / 64.0, fy / 64.0, 16, 2, 42) * 5.0;
-            let ring = ((fy + sway) * 0.42).sin() * 0.5 + 0.5;
-            let fine = noise(fx / 32.0, fy * 0.9, 32, 4096, 43);
-            let pore = (noise(fx / 16.0, fy, 64, 4096, 44) - 0.72).max(0.0) * 1.8;
-            let v = 0.55 + ring * 0.22 + fine * 0.28 - pore;
-            let c = [74.0 * v, 43.0 * v, 26.0 * v];
-            for (i, c) in c.into_iter().enumerate() {
-                out[(y * w + x) * 4 + i] = c.clamp(0.0, 255.0) as u8;
-            }
-            out[(y * w + x) * 4 + 3] = 255;
-        }
-    }
-    out
-}
-
 /// Fine scratches along the length, for gold and steel.
 fn metal() -> Vec<u8> {
     let (w, h) = (256, 64);
@@ -181,13 +156,13 @@ fn upload(w: usize, h: usize, px: &[u8]) -> Texture2D {
 impl Materials {
     pub fn new() -> Materials {
         #[cfg(not(target_arch = "wasm32"))]
-        let (f, l, w) = std::thread::scope(|s| {
-            let (f, l, w) = (s.spawn(felt), s.spawn(leather), s.spawn(wood));
-            (f.join().unwrap(), l.join().unwrap(), w.join().unwrap())
+        let (f, l) = std::thread::scope(|s| {
+            let (f, l) = (s.spawn(felt), s.spawn(leather));
+            (f.join().unwrap(), l.join().unwrap())
         });
         #[cfg(target_arch = "wasm32")]
-        let (f, l, w) = (felt(), leather(), wood());
-        Materials { felt: upload(TILE, TILE, &f), leather: upload(TILE, TILE, &l), wood: upload(WOOD_W, WOOD_H, &w), metal: upload(256, 64, &metal()) }
+        let (f, l) = (felt(), leather());
+        Materials { felt: upload(TILE, TILE, &f), leather: upload(TILE, TILE, &l), metal: upload(256, 64, &metal()) }
     }
 }
 

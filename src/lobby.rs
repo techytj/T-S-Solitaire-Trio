@@ -13,7 +13,7 @@ use tstrio_core::{klondike, GameKind};
 
 const PANEL: &str = "#0b1220";
 /// Metal of each game's card: light and deep.
-const ACCENT: [&str; 3] = ["#8fb8ff", "#ffb185", "#7fe0b4"];
+pub(crate) const ACCENT: [&str; 3] = ["#8fb8ff", "#ffb185", "#7fe0b4"];
 
 /// The shortest way round from card `a` to card `b` (three cards in a circle).
 fn round_trip(a: f32, b: f32) -> f32 {
@@ -116,14 +116,14 @@ impl App {
         if self.waiting() { Act::Resume } else { Act::Play(k, self.prog.difficulty(k)) }
     }
 
-    fn panel(&self, r: Rect, hov: bool) {
+    pub(crate) fn panel(&self, r: Rect, hov: bool) {
         self.ui.shadow(r.x, r.y, r.w, r.h, 20.0, 0.35);
         self.ui.rrect_grad(r.x, r.y, r.w, r.h, 20.0, rgba("#1a2436", 0.90), rgba(PANEL, 0.92));
         self.ui.rrect_line(r.x, r.y, r.w, r.h, 20.0, 1.0, if hov { rgba("#e8c877", 0.60) } else { Color::new(1.0, 1.0, 1.0, 0.11) });
     }
 
     /// A panel that can be pressed.
-    fn press(&mut self, r: Rect) -> bool {
+    pub(crate) fn press(&mut self, r: Rect) -> bool {
         let hov = self.ui.hover(r);
         if hov {
             self.ui.hand = true;
@@ -166,7 +166,7 @@ impl App {
         }
     }
 
-    fn bar(&self, x: f32, y: f32, w: f32, frac: f32, c: Color) {
+    pub(crate) fn bar(&self, x: f32, y: f32, w: f32, frac: f32, c: Color) {
         self.ui.rrect(x, y, w, 6.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.13));
         if frac > 0.0 {
             self.ui.rrect(x, y, (w * frac.min(1.0)).max(6.0), 6.0, 3.0, c);

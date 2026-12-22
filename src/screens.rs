@@ -119,10 +119,9 @@ impl App {
         let Some(p) = &self.play else { return };
         let (w, h) = (self.ui.w, self.ui.h);
         let small = w < 640.0;
-        let tb = top_bar_h(w);
-        let hh = hud_h(w);
         let kind = p.kind();
         let ki = kind_index(kind);
+        let goal = p.obj.as_ref().map(|o| (o.text.to_string(), o.title().to_string()));
         let sub = match &p.obj {
             Some(o) => format!("{} · {}", o.title(), o.text),
             None => subtitle(&p.game),
@@ -150,87 +149,111 @@ impl App {
         let glv = self.prog.game_level(kind);
 
         let mut act = None;
-        // ---- top bar: back, game XP, score ----
-        self.ui.rail(Rect::new(0.0, 0.0, w, tb), true);
-        let br = Rect::new(0.0, 0.0, tb, tb);
-        let bhov = self.ui.hover(br);
-        self.ui.rect(0.0, 0.0, tb, tb - 2.0, Color::new(0.0, 0.0, 0.0, if bhov { 0.12 } else { 0.34 }));
-        self.ui.rect(tb, 0.0, 1.5, tb - 2.0, rgba("#d1a640", 0.55));
-        let isz = tb * 0.5;
-        self.ui.icon(Icon::Back, (tb - isz) / 2.0, (tb - isz) / 2.0, isz, WHITE);
-        if bhov {
-            self.ui.hand = true;
-        }
-        if self.ui.click(br) {
+        // ---- floating over the felt: back, the game, and the numbers ----
+        let (m, bh) = if small { (10.0, 46.0) } else { (16.0, 54.0) };
+        let br = Rect::new(m, m, bh, bh);
+        if self.press(br) {
             act = Some(Act::Home);
         }
-        // XP pill with the game's level ball
-        let pw = if small { 150.0 } else { 210.0 };
-        let px = tb + 8.0;
-        let py = 6.0;
-        let ph = tb - 12.0;
-        self.ui.rrect_grad(px, py, pw, ph, 8.0, Color::new(0.0, 0.0, 0.0, 0.55), Color::new(0.0, 0.0, 0.0, 0.32));
-        self.ui.rrect_line(px, py, pw, ph, 8.0, 1.0, rgba("#e8c877", 0.30));
-        let (_, _, _, la, lb) = TILE_COLORS[ki];
-        let r = ph * 0.36;
-        self.level_orb(px + 10.0 + r, py + ph / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
-        let xs = format!("{} XP", fmt_num(xp as i64));
-        let fs = if small { 19.0 } else { 23.0 };
-        let tx0 = px + 2.0 * r + 22.0;
-        self.ui.text_c(&xs, tx0 + (px + pw - tx0) / 2.0, py + (ph - fs * 1.2) / 2.0, fs, Weight::Medium, WHITE);
-        // score on the right
-        let ss = format!("Score: {score}");
-        self.ui.text_r(&ss, w - 14.0, (tb - fs * 1.2) / 2.0, fs, Weight::Medium, WHITE);
+        let isz = bh * 0.46;
+        self.ui.icon(Icon::Back, br.x + (bh - isz) / 2.0, m + (bh - isz) / 2.0, isz, TEXT);
 
-        // ---- second line: level and rules on the left, moves and time on the right ----
-        let ly = tb + 6.0;
-        let ls = if small { 15.0 } else { 18.0 };
-        let right = if small { format!("{moves} moves   {time}") } else { format!("Moves {moves}     {time}") };
-        let rw = self.ui.measure(&right, ls, Weight::Medium);
-        let sub_fit = self.fit(&sub, w - rw - 44.0, ls);
-        self.ui.text(&sub_fit, 14.0, ly, ls, Weight::Medium, TEXT);
-        self.ui.text_r(&right, w - 14.0, ly, ls, Weight::Medium, TEXT);
-        let _ = hh;
+        // the numbers, in one capsule on the right
+        let (vs, ls) = if small { (18.0, 11.5) } else { (20.0, 11.5) };
+        let left_edge = if small {
+            let line = format!("{moves} move{} · {time}", if moves == "1" { "" } else { "s" });
+            let cw = self.ui.measure(&line, ls, Weight::Medium).max(self.ui.measure(&score, vs, Weight::Semi)) + 28.0;
+            let c = Rect::new(w - m - cw, m, cw, bh);
+            self.panel(c, false);
+            self.ui.text_r(&score, c.right() - 14.0, m + 5.0, vs, Weight::Semi, GILT2);
+            self.ui.text_r(&line, c.right() - 14.0, m + 27.0, ls, Weight::Medium, MUTED);
+            c.x
+        } else {
+            let cell = |s: &App, v: &str| (s.ui.measure(v, vs, Weight::Semi) + 32.0).max(84.0);
+            let cells = [("Score", &score, cell(self, &score)), ("Moves", &moves, cell(self, &moves)), ("Time", &time, cell(self, &time))];
+            let cw: f32 = cells.iter().map(|c| c.2).sum::<f32>() + 8.0;
+            let c = Rect::new(w - m - cw, m, cw, bh);
+            self.panel(c, false);
+            let mut x = c.x + 4.0;
+            for (i, (l, v, cw)) in cells.into_iter().enumerate() {
+                if i > 0 {
+                    self.ui.rect(x, m + 14.0, 1.0, bh - 28.0, Color::new(1.0, 1.0, 1.0, 0.12));
+                }
+                self.ui.text_c(l, x + cw / 2.0, m + 8.0, ls, Weight::Medium, MUTED);
+                self.ui.text_c(v, x + cw / 2.0, m + 23.0, vs, Weight::Semi, if i == 0 { GILT2 } else { TEXT });
+                x += cw;
+            }
+            c.x
+        };
+
+        // the game being played: its level, then the rules or the goal
+        let parts: Vec<&str> = sub.split(" · ").collect();
+        let at = parts.len().min(2);
+        let level = format!("Level {} · {} XP", glv.level, fmt_num(xp as i64));
+        let (l1, l2) = match goal {
+            Some(g) => g,
+            None if parts.len() > at => (parts[..at].join(" · "), parts[at..].join(" · ")),
+            None => (sub.clone(), level),
+        };
+        let (s1, s2) = if small { (14.0, 11.5) } else { (15.5, 12.5) };
+        let r = bh * 0.29;
+        let room = left_edge - 8.0 - (br.right() + 8.0) - (2.0 * r + 36.0);
+        let (l1, l2) = (self.fit(&l1, room, s1), self.fit(&l2, room, s2));
+        let tw = self.ui.measure(&l1, s1, Weight::Semi).max(self.ui.measure(&l2, s2, Weight::Medium));
+        let chip = Rect::new(br.right() + 8.0, m, tw + 2.0 * r + 36.0, bh);
+        self.panel(chip, false);
+        let (_, _, _, la, lb) = TILE_COLORS[ki];
+        self.level_orb(chip.x + 12.0 + r, m + bh / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
+        let tx = chip.x + 2.0 * r + 22.0;
+        self.ui.text(&l1, tx, m + bh / 2.0 - s1 * 1.22, s1, Weight::Semi, TEXT);
+        self.ui.text(&l2, tx, m + bh / 2.0 + 3.0, s2, Weight::Medium, MUTED);
         self.hud_seen.clear();
         for (label, val) in [("SCORE", &score), ("TIME", &time), ("MOVES", &moves)] {
             self.hud_seen.push(format!("{label} {val}"));
         }
 
-        // ---- bottom toolbar ----
-        let th = tool_bar_h(w);
-        let ty = h - th;
-        self.ui.rail(Rect::new(0.0, ty, w, th), false);
+        // ---- the dock: start and guidance, taking back, everything else ----
+        let gap = if small { 8.0 } else { 14.0 };
+        let dh = tool_bar_h(w) - gap - 8.0;
         // daily challenges and events are played unaided: no Solver, no Hint
         let guided = self.guided();
-        let items: [(usize, Icon, &str, bool, &str); 6] = [
-            (0, Icon::Add, "New", true, "#4aa8ff"),
-            (1, Icon::Key, &slabel, true, scol),
-            (2, Icon::Hint, "Hint", !finished, "#ffe066"),
-            (3, Icon::Recycle, "Undo All", started && !finished, "#e0a35a"),
-            (4, Icon::Undo, "Undo", can_undo, "#e0a35a"),
-            (5, Icon::Dots, "More", true, "#ffffff"),
+        let items: [(usize, Icon, &str, bool); 6] = [
+            (0, Icon::Add, "New", true),
+            (1, Icon::Key, &slabel, true),
+            (2, Icon::Hint, "Hint", !finished),
+            (3, Icon::Recycle, "Restart", started && !finished),
+            (4, Icon::Undo, "Undo", can_undo),
+            (5, Icon::Dots, "More", true),
         ];
         let items: Vec<_> = items.into_iter().filter(|it| guided || !matches!(it.0, 1 | 2)).collect();
-        let maxw = w.min(720.0);
-        let x0 = (w - maxw) / 2.0;
-        let cw = maxw / items.len() as f32;
-        let isz = if small { 26.0 } else { 30.0 };
-        let lfs = if small { 13.0 } else { 15.0 };
-        for (at, (i, icon, label, enabled, col)) in items.iter().enumerate() {
+        let dw = (w - 2.0 * gap).min(items.len() as f32 * 98.0 + 12.0);
+        let dock = Rect::new((w - dw) / 2.0, h - gap - dh, dw, dh);
+        self.panel(dock, false);
+        let cw = (dw - 12.0) / items.len() as f32;
+        let isz = if small { 23.0 } else { 25.0 };
+        let lfs = if small { 12.0 } else { 13.0 };
+        for (at, (i, icon, label, enabled)) in items.iter().enumerate() {
             let i = *i;
-            let r = Rect::new(x0 + at as f32 * cw, ty, cw, th);
+            let r = Rect::new(dock.x + 6.0 + at as f32 * cw, dock.y, cw, dh);
+            let pill = Rect::new(r.x + 3.0, r.y + 6.0, r.w - 6.0, r.h - 12.0);
             let hov = *enabled && self.ui.hover(r);
             let on = i == 1 && solver_on;
             if on {
-                self.ui.rrect(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, rgba(scol, 0.16));
-                self.ui.rrect_line(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, 1.2, rgba(scol, 0.55));
+                self.ui.rrect(pill.x, pill.y, pill.w, pill.h, 15.0, rgba(scol, 0.18));
+                self.ui.rrect_line(pill.x, pill.y, pill.w, pill.h, 15.0, 1.2, rgba(scol, 0.60));
             } else if hov {
-                self.ui.rrect(r.x + 6.0, r.y + 5.0, r.w - 12.0, r.h - 10.0, 10.0, Color::new(1.0, 1.0, 1.0, 0.08));
+                self.ui.rrect(pill.x, pill.y, pill.w, pill.h, 15.0, Color::new(1.0, 1.0, 1.0, 0.09));
             }
-            let a = if *enabled { 1.0 } else { 0.35 };
-            let cy = r.y + (th - isz - lfs * 1.25 - 2.0) / 2.0;
-            self.ui.icon(*icon, r.x + (cw - isz) / 2.0, cy, isz, rgba(col, a));
-            self.ui.text_c(label, r.x + cw / 2.0, cy + isz + 2.0, lfs, Weight::Medium, Color::new(1.0, 1.0, 1.0, if *enabled { 0.95 } else { 0.4 }));
+            // a hairline between the groups
+            if at > 0 && matches!(i, 3 | 5) {
+                self.ui.rect(r.x, r.y + 18.0, 1.0, r.h - 36.0, Color::new(1.0, 1.0, 1.0, 0.13));
+            }
+            let a = if *enabled { 1.0 } else { 0.32 };
+            let cy = r.y + (dh - isz - lfs * 1.25 - 2.0) / 2.0;
+            let ic = if on { rgba(scol, 1.0) } else { GILT2 };
+            self.ui.icon(*icon, r.x + (cw - isz) / 2.0, cy, isz, with_alpha(ic, a));
+            let lab = self.fit(label, cw - 4.0, lfs);
+            self.ui.text_c(&lab, r.x + cw / 2.0, cy + isz + 3.0, lfs, Weight::Medium, with_alpha(if on { rgba(scol, 1.0) } else { TEXT }, a));
             if hov {
                 self.ui.hand = true;
             }
@@ -289,22 +312,26 @@ impl App {
     /// Draws the dim backdrop and the dialog card; returns the content rect.
     pub(crate) fn dialog(&mut self, title: &str, w: f32, h: f32, closable: bool) -> (Rect, bool) {
         let (sw, sh) = (self.ui.w, self.ui.h);
-        self.ui.rect(0.0, 0.0, sw, sh, Color::new(0.0, 0.01, 0.05, 0.62));
-        let w = w.min(sw - 20.0);
+        // a sheet that rises from the bottom on a phone, a card in the middle elsewhere
+        let sheet = sw < 640.0;
+        let t = if self.prog.settings.reduce_motion || self.script.is_some() { 1.0 } else { ((self.now - self.modal_t) / 0.24).clamp(0.0, 1.0) as f32 };
+        let e = 1.0 - (1.0 - t).powi(3);
+        self.ui.rect(0.0, 0.0, sw, sh, Color::new(0.0, 0.01, 0.03, 0.58 * e));
+        let w = if sheet { sw - 12.0 } else { w.min(sw - 20.0) };
         let h = h.min(sh - 20.0);
         let x = (sw - w) / 2.0;
-        let y = (sh - h) / 2.0;
-        self.ui.shadow(x, y, w, h, 24.0, 0.8);
-        self.ui.rrect_grad(x, y, w, h, 24.0, rgba("#121b3f", 0.98), rgba("#070c22", 0.98));
-        self.ui.rrect_tex(&self.ui.mat.leather, Rect::new(x, y, w, h), 24.0, 420.0, Color::new(1.0, 1.0, 1.0, 0.30));
-        self.ui.rrect_line(x, y, w, h, 24.0, 1.6, rgba("#e3bd62", 0.70));
-        self.ui.rrect_line(x + 5.0, y + 5.0, w - 10.0, h - 10.0, 19.0, 1.0, rgba("#e3bd62", 0.16));
-        self.ui.rrect_grad(x + 1.0, y + 1.0, w - 2.0, 80.0, 24.0, Color::new(1.0, 1.0, 1.0, 0.05), Color::new(1.0, 1.0, 1.0, 0.0));
-        let ts = if w < 420.0 { 20.0 } else { 23.0 };
-        self.ui.text(title, x + 26.0, y + 22.0, ts, Weight::Semi, TEXT);
+        let y = if sheet { sh - (h + 6.0) * e } else { (sh - h) / 2.0 + 26.0 * (1.0 - e) };
+        self.ui.shadow(x, y, w, h, 26.0, 0.7);
+        self.ui.rrect_grad(x, y, w, h, 26.0, rgba("#1c2740", 1.0), rgba("#0c1322", 1.0));
+        self.ui.rrect_tex(&self.ui.mat.leather, Rect::new(x, y, w, h), 26.0, 420.0, Color::new(1.0, 1.0, 1.0, 0.35));
+        self.ui.rrect_line(x, y, w, h, 26.0, 1.0, rgba("#e8c877", 0.45));
+        if sheet {
+            self.ui.rrect(sw / 2.0 - 20.0, y + 8.0, 40.0, 4.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.25));
+        }
+        self.ui.text(title, x + 26.0, y + 22.0, if w < 420.0 { 21.0 } else { 24.0 }, Weight::Semi, TEXT);
         let mut close = false;
         if closable {
-            if self.ui.button(Rect::new(x + w - 54.0, y + 16.0, 38.0, 38.0), "", Some(Icon::Close), Style::Ghost) {
+            if self.ui.button(Rect::new(x + w - 56.0, y + 16.0, 40.0, 40.0), "", Some(Icon::Close), Style::Glass) {
                 close = true;
             }
             // click outside closes
@@ -318,7 +345,12 @@ impl App {
 
     /// "No more moves": how far back the game can still be won, and the other ways out.
     fn stuck_body(&mut self, act: &mut Option<Act>) -> bool {
-        let (r, close) = self.dialog("No more moves", 460.0, if self.guided() { 432.0 } else { 290.0 }, true);
+        let top_rows = match self.play.as_ref().and_then(|p| p.guide.outlook.as_ref()) {
+            Some(Outlook::Rescue(_)) => 2.0,
+            Some(Outlook::Good) => 1.0,
+            _ => 0.0,
+        };
+        let (r, close) = self.dialog("No more moves", 460.0, if self.guided() { 280.0 + 56.0 * top_rows } else { 290.0 }, true);
         let mut keep = !close;
         if !self.guided() {
             let text = "There are no plays left here. Undo a few moves, or start this deal again: every daily deal is proven to reach its goal.";
@@ -346,7 +378,7 @@ impl App {
         };
         self.ui.text_wrap(&text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
         let bw = (r.w - 10.0) / 2.0;
-        let mut by = r.y + r.h - 46.0 * 4.0 - 30.0;
+        let mut by = r.bottom() - 102.0 - 56.0 * top_rows;
         match back {
             Some(n) => {
                 if self.ui.button(Rect::new(r.x, by, r.w, 46.0), &format!("Go back {}", moves_word(n)), Some(Icon::Undo), Style::Gold) {
@@ -368,13 +400,14 @@ impl App {
                 }
             }
         }
-        by += 112.0;
+        by += 56.0 * top_rows;
         let can_undo = self.play.as_ref().is_some_and(|p| !p.history.is_empty());
         if can_undo && self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Glass) {
             *act = Some(Act::Undo);
             keep = false;
         }
-        if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
+        let rr = if can_undo { Rect::new(r.x + bw + 10.0, by, bw, 46.0) } else { Rect::new(r.x, by, r.w, 46.0) };
+        if self.ui.button(rr, "Restart", Some(Icon::Recycle), Style::Glass) {
             *act = Some(Act::Restart);
         }
         by += 56.0;
@@ -479,9 +512,8 @@ impl App {
                     GameKind::Pyramid => "Pyramid cleared!",
                     GameKind::Tripeaks => "All peaks cleared!",
                 };
-                let mut extra = if info.unlocked.is_empty() { 0.0 } else { 34.0 + info.unlocked.len().min(4) as f32 * 30.0 };
-                extra += 30.0 + if info.level_up.is_some() { 30.0 } else { 0.0 } + if info.game_level_up.is_some() { 30.0 } else { 0.0 } + if info.obj_done.is_some() { 30.0 } else { 0.0 } + if info.event_done.is_some() { 30.0 } else { 0.0 } + if info.carry > 0 { 30.0 } else { 0.0 };
-                let (r, _) = self.dialog(title, 460.0, 430.0 + extra, false);
+                let rewards = info.unlocked.len().min(4) + [info.game_level_up.is_some(), info.level_up.is_some(), info.obj_done.is_some(), info.event_done.is_some()].iter().filter(|&&b| b).count();
+                let (r, _) = self.dialog(title, 480.0, 418.0 + rewards as f32 * 42.0, false);
                 self.win_body(r, info, &mut act);
             }
             Modal::Stuck => keep &= self.stuck_body(&mut act),
@@ -515,144 +547,92 @@ impl App {
                 }
             }
             Modal::NewGame(k) => {
-                // laid out like the APK's chooser: the game type on top (Klondike
-                // scoring and draw, or how many boards for Pyramid / TriPeaks), every
-                // difficulty with the XP its win pays, then Play and Cancel. Choices
-                // stay a draft until Play starts a game with them.
+                // the rules on top, a tile for every difficulty with the XP its win pays,
+                // and what the picked one means. Choices stay a draft until Play.
                 let k = *k;
                 if self.draft.map_or(true, |d| d.kind != k) {
                     let o = self.k_options();
                     self.draft = Some(Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k) });
                 }
                 let mut dr = self.draft.unwrap();
-                let (r, close) = self.dialog(&format!("New {} game", k.name()), 520.0, 720.0, true);
+                let kl = k == GameKind::Klondike;
+                // short, wide screens: the rules beside the tiles instead of above
+                let low = self.ui.h < 600.0 && self.ui.w >= 640.0;
+                let (r, close) = self.dialog(&format!("New {} game", k.name()), if low { 760.0 } else { 520.0 }, if low { 400.0 } else if kl { 566.0 } else { 516.0 }, true);
                 keep &= !close;
-                let mut y = r.y - 4.0;
-                let seg = Rect::new(r.x, y, r.w, 40.0);
-                const MODES: [(klondike::Scoring, u8); 6] = [
-                    (klondike::Scoring::Standard, 1),
-                    (klondike::Scoring::Standard, 3),
-                    (klondike::Scoring::Vegas, 1),
-                    (klondike::Scoring::Vegas, 3),
-                    (klondike::Scoring::Cumulative, 1),
-                    (klondike::Scoring::Cumulative, 3),
-                ];
-                let mode_name = |s: klondike::Scoring, d: u8| format!("{} (Draw {d})", s.label());
-                if k == GameKind::Klondike {
-                    let hov = self.ui.hover(seg);
-                    if hov {
-                        self.ui.hand = true;
+                let side = if low { Rect::new(r.x, r.y, r.w * 0.42, r.h) } else { r };
+                let mut y = r.y;
+                if kl {
+                    if let Some(i) = self.ui.segmented(Rect::new(side.x, y, side.w, 42.0), &["Draw 1", "Draw 3"], (dr.draw == 3) as usize) {
+                        dr.draw = [1, 3][i];
                     }
-                    self.ui.rrect(seg.x, seg.y, seg.w, seg.h, 12.0, Color::new(1.0, 1.0, 1.0, if hov || self.mode_menu { 0.12 } else { 0.07 }));
-                    self.ui.rrect_line(seg.x, seg.y, seg.w, seg.h, 12.0, 1.0, if self.mode_menu { with_alpha(GILT, 0.75) } else { Color::new(1.0, 1.0, 1.0, 0.14) });
-                    self.ui.text(&mode_name(dr.scoring, dr.draw), seg.x + 16.0, seg.y + 10.0, 16.0, Weight::Semi, TEXT);
-                    self.ui.icon(Icon::ChevD, seg.x + seg.w - 34.0, seg.y + 10.0, 20.0, GILT2);
-                    if self.ui.click(seg) {
-                        self.mode_menu = !self.mode_menu;
+                    y += 50.0;
+                    const RULES: [klondike::Scoring; 3] = [klondike::Scoring::Standard, klondike::Scoring::Vegas, klondike::Scoring::Cumulative];
+                    let at = RULES.iter().position(|&s| s == dr.scoring).unwrap_or(0);
+                    if let Some(i) = self.ui.segmented(Rect::new(side.x, y, side.w, 42.0), &["Standard", "Las Vegas", "Cumulative"], at) {
+                        dr.scoring = RULES[i];
                     }
-                } else if let Some(i) = self.ui.segmented(seg, &["1 board", "2 boards", "3 boards"], dr.boards as usize - 1) {
+                } else if let Some(i) = self.ui.segmented(Rect::new(side.x, y, side.w, 42.0), &["1 board", "2 boards", "3 boards"], dr.boards as usize - 1) {
                     dr.boards = i as u8 + 1;
                 }
-                y += 52.0;
-                let cap = if k == GameKind::Klondike {
-                    "Choose a difficulty · winnable deals earn XP".to_string()
-                } else {
-                    format!("Clear {} to earn the XP shown", if dr.boards == 1 { "the board".to_string() } else { format!("all {} boards", dr.boards) })
-                };
-                let cap = self.fit(&cap, r.w, 12.5);
-                self.ui.text(&cap, r.x, y, 12.5, Weight::Medium, MUTED);
-                y += 24.0;
-                let foot = 72.0;
-                let n = Difficulty::ALL.len() as f32;
-                let rh = ((r.bottom() - y - foot) / n).clamp(40.0, 66.0);
-                let tall = rh >= 54.0;
-                const TIER_COLORS: [&str; 7] = ["#3fcf8e", "#4aa8ff", "#a77bff", "#ff9b3d", "#ff5470", "#f4c95d", "#8a93ad"];
-                let draw3 = k == GameKind::Klondike && dr.draw == 3;
-                let shown = if k == GameKind::Klondike { klondike::fit_level(dr.level, dr.draw) } else { dr.level };
+                y += 58.0;
+                let draw3 = kl && dr.draw == 3;
+                let shown = if kl { klondike::fit_level(dr.level, dr.draw) } else { dr.level };
+                let (tx, tw, mut ty) = if low { (side.right() + 18.0, r.w - side.w - 18.0, r.y) } else { (r.x, r.w, y) };
+                let gap = 8.0;
+                let cw = (tw - 2.0 * gap) / 3.0;
+                let bottom = if low { r.bottom() } else { r.bottom() - 52.0 - 60.0 };
+                let th = ((bottom - ty - 46.0 - 2.0 * gap) / 2.0).clamp(60.0, 100.0);
                 for (i, d) in Difficulty::ALL.into_iter().enumerate() {
-                    let row = Rect::new(r.x, y, r.w, rh - 6.0);
+                    let wide = i == 6;
+                    let q = if wide { Rect::new(tx, ty + 2.0 * (th + gap), tw, 46.0) } else { Rect::new(tx + (i % 3) as f32 * (cw + gap), ty + (i / 3) as f32 * (th + gap), cw, th) };
                     let off = draw3 && d == Difficulty::Easy;
                     let on = d == shown && !off;
-                    let hov = !off && !self.mode_menu && self.ui.hover(row);
+                    let hov = !off && self.ui.hover(q);
                     if hov {
                         self.ui.hand = true;
                     }
-                    let a = if off { 0.4 } else { 1.0 };
-                    self.ui.rrect(row.x, row.y, row.w, row.h, 14.0, if on { with_alpha(GILT, 0.12) } else { Color::new(1.0, 1.0, 1.0, if hov { 0.10 } else { 0.05 }) });
-                    self.ui.rrect_line(row.x, row.y, row.w, row.h, 14.0, if on { 1.5 } else { 1.0 }, if on { with_alpha(GILT, 0.85) } else { Color::new(1.0, 1.0, 1.0, 0.08) });
-                    self.ui.circle(row.x + 18.0, row.y + row.h / 2.0, 6.0, rgba(TIER_COLORS[i], a));
+                    let a = if off { 0.35 } else { 1.0 };
+                    self.ui.rrect(q.x, q.y, q.w, q.h, 16.0, if on { with_alpha(GILT, 0.17) } else { Color::new(1.0, 1.0, 1.0, if hov { 0.12 } else { 0.055 }) });
+                    self.ui.rrect_line(q.x, q.y, q.w, q.h, 16.0, if on { 2.0 } else { 1.0 }, if on { GILT2 } else { Color::new(1.0, 1.0, 1.0, 0.09) });
                     let xp = season::win_xp(k, d, draw3, dr.boards);
-                    let pill = if off { "—".to_string() } else if xp == 0 { "No XP".to_string() } else { format!("+{} XP", fmt_num(xp as i64)) };
-                    let pw = self.ui.measure(&pill, 12.5, Weight::Semi) + 22.0;
-                    let pr = Rect::new(row.x + row.w - pw - 12.0, row.y + (row.h - 26.0) / 2.0, pw, 26.0);
-                    self.ui.rrect(pr.x, pr.y, pr.w, pr.h, 13.0, if xp > 0 && !off { with_alpha(GILT, 0.2) } else { Color::new(1.0, 1.0, 1.0, 0.06) });
-                    self.ui.text_c(&pill, pr.x + pr.w / 2.0, pr.y + 5.0, 12.5, Weight::Semi, if xp > 0 && !off { GILT2 } else { MUTED });
-                    let tw = pr.x - row.x - 46.0;
-                    let lc = if on { GILT2 } else { with_alpha(TEXT, a) };
-                    if tall {
-                        self.ui.text(d.label(), row.x + 36.0, row.y + row.h / 2.0 - 19.0, 16.0, Weight::Semi, lc);
-                        let detail = if off { "Draw 3 starts at Medium".to_string() } else { level_detail(k, d).replace(" ↔ ", "–") };
-                        let detail = self.fit(&detail, tw, 12.0);
-                        self.ui.text(&detail, row.x + 36.0, row.y + row.h / 2.0 + 3.0, 12.0, Weight::Regular, with_alpha(MUTED, a));
+                    let pay = if off { "Draw 1 only".to_string() } else if xp == 0 { "Any shuffle, no XP".to_string() } else { format!("+{} XP", fmt_num(xp as i64)) };
+                    let lc = with_alpha(if on { GILT2 } else { TEXT }, a);
+                    if wide {
+                        self.ui.text(d.label(), q.x + 16.0, q.y + 13.0, 15.0, Weight::Semi, lc);
+                        self.ui.text_r(&pay, q.right() - 16.0, q.y + 14.0, 13.0, Weight::Medium, MUTED);
                     } else {
-                        self.ui.text(d.label(), row.x + 36.0, row.y + row.h / 2.0 - 10.0, 15.0, Weight::Semi, lc);
+                        // one pip lit for each step up
+                        let c = q.center();
+                        let top = q.y + (th - 56.0) / 2.0;
+                        for p in 0..6 {
+                            let lit = p <= i;
+                            self.ui.circle(c.x - 25.0 + p as f32 * 10.0, top + 4.0, if lit { 3.4 } else { 2.4 }, if lit { with_alpha(GILT2, a) } else { Color::new(1.0, 1.0, 1.0, 0.2) });
+                        }
+                        self.ui.text_c(d.label(), c.x, top + 16.0, 15.0, Weight::Semi, lc);
+                        self.ui.text_c(&pay, c.x, top + 39.0, 12.5, Weight::Medium, with_alpha(if on { TEXT } else { MUTED }, a));
                     }
-                    // tapping a row picks it; Play starts the game
-                    if !off && !self.mode_menu && self.ui.click(row) {
+                    // tapping a tile picks it; Play starts the game
+                    if !off && self.ui.click(q) {
                         self.ui.sounds_clicked = true;
                         dr.level = d;
                     }
-                    y += rh;
                 }
-                let bw = (r.w - 12.0) / 2.0;
-                let by = r.bottom() - 48.0;
-                if !self.mode_menu && self.ui.button(Rect::new(r.x, by, bw, 48.0), "Play", Some(Icon::Play), Style::Gold) {
-                    let level = if k == GameKind::Klondike { klondike::fit_level(dr.level, dr.draw) } else { dr.level };
+                ty += 2.0 * (th + gap) + 46.0;
+                let mut detail = format!("{}: {}", shown.label(), level_detail(k, shown).replace(" ↔ ", "–"));
+                if !kl && dr.boards > 1 {
+                    detail += &format!(". Clear all {} boards to earn the XP.", dr.boards);
+                }
+                self.ui.text_wrap(&detail, side.x, if low { y } else { ty + 10.0 }, side.w, 13.0, 19.0, Weight::Regular, MUTED);
+                if self.ui.button(Rect::new(side.x, r.bottom() - 50.0, side.w, 50.0), "Play", Some(Icon::Play), Style::Gold) {
                     let s = &mut self.prog.settings;
-                    if k == GameKind::Klondike {
+                    if kl {
                         s.k_scoring = dr.scoring;
                         s.k_draw = dr.draw;
                     } else {
                         s.boards.insert(k, dr.boards);
                     }
-                    act = Some(Act::Play(k, level));
-                }
-                if !self.mode_menu && self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Cancel", None, Style::Glass) {
-                    keep = false;
-                }
-                // the open game-type list sits over the difficulty rows
-                if k == GameKind::Klondike && self.mode_menu {
-                    let ih = 42.0;
-                    let list = Rect::new(seg.x, seg.bottom() + 4.0, seg.w, ih * MODES.len() as f32 + 8.0);
-                    self.ui.shadow(list.x, list.y, list.w, list.h, 14.0, 0.7);
-                    self.ui.rrect(list.x, list.y, list.w, list.h, 14.0, rgba("#0b1230", 0.99));
-                    self.ui.rrect_line(list.x, list.y, list.w, list.h, 14.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.14));
-                    let mut picked = false;
-                    for (i, &(sc, dw)) in MODES.iter().enumerate() {
-                        let it = Rect::new(list.x + 4.0, list.y + 4.0 + i as f32 * ih, list.w - 8.0, ih);
-                        let on = (sc, dw) == (dr.scoring, dr.draw);
-                        let hov = self.ui.hover(it);
-                        if hov {
-                            self.ui.hand = true;
-                        }
-                        if on || hov {
-                            self.ui.rrect(it.x, it.y, it.w, it.h, 10.0, if on { with_alpha(GILT, 0.18) } else { Color::new(1.0, 1.0, 1.0, 0.07) });
-                        }
-                        self.ui.text(&mode_name(sc, dw), it.x + 12.0, it.y + 11.0, 15.0, if on { Weight::Semi } else { Weight::Medium }, if on { GILT2 } else { TEXT });
-                        if on {
-                            self.ui.icon(Icon::Check, it.x + it.w - 32.0, it.y + 11.0, 18.0, GILT2);
-                        }
-                        if self.ui.click(it) {
-                            dr.scoring = sc;
-                            dr.draw = dw;
-                            picked = true;
-                        }
-                    }
-                    // a pick, or a tap anywhere else, closes the list
-                    let elsewhere = self.ui.released && !list.contains(self.ui.mouse) && !seg.contains(self.ui.mouse);
-                    if picked || elsewhere {
-                        self.mode_menu = false;
-                    }
+                    act = Some(Act::Play(k, shown));
                 }
                 self.draft = Some(dr);
             }
@@ -725,7 +705,7 @@ impl App {
             self.ui.sounds_clicked = true;
         }
         y += 52.0;
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Offer Auto-complete", "Klondike: a button once the rest can play itself", ac) {
+        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Offer Auto-complete", "A button plays the rest in Klondike", ac) {
             self.prog.settings.auto_complete = !ac;
             changed = true;
         }
@@ -745,7 +725,7 @@ impl App {
         // Klondike options
         self.ui.text("Klondike options", x, y, 15.0, Weight::Semi, GILT2);
         y += 22.0;
-        self.ui.text("Draw and scoring start with your next deal. The Solver is for free play only.", x, y, 12.0, Weight::Regular, MUTED);
+        self.ui.text("Draw and scoring start with your next deal.", x, y, 12.0, Weight::Regular, MUTED);
         y += 26.0;
         let ks = self.prog.settings.clone();
         let scoring_i = klondike::Scoring::ALL.iter().position(|&s| s == ks.k_scoring).unwrap_or(0);
@@ -1185,83 +1165,78 @@ impl App {
         } else {
             format!("{} · {}", info.kind.name(), info.difficulty.label())
         };
-        self.ui.text(&sub, r.x, y, 14.0, Weight::Regular, MUTED);
-        if info.best {
-            let t = "New best score";
-            let tw = self.ui.measure(t, 12.0, Weight::Semi) + 20.0;
-            self.ui.rrect(r.x + r.w - tw, y - 4.0, tw, 24.0, 12.0, with_alpha(GILT, 0.2));
-            self.ui.text_c(t, r.x + r.w - tw / 2.0, y, 12.0, Weight::Semi, GILT2);
-        }
-        y += 34.0;
-        if info.carry > 0 {
-            self.ui.text("Earlier boards", r.x, y, 15.0, Weight::Regular, MUTED);
-            self.ui.text_r(&fmt_num(info.carry as i64), r.x + r.w, y, 15.0, Weight::Medium, TEXT);
-            y += 30.0;
-        }
-        let rows = [
+        self.ui.text(&sub, r.x, y - 6.0, 14.0, Weight::Regular, MUTED);
+        // the total, counted up, over what it is made of
+        y += 22.0;
+        let t = if self.prog.settings.reduce_motion || self.script.is_some() { 1.0 } else { ((self.now - self.modal_t - 0.15) / 0.8).clamp(0.0, 1.0) };
+        let total = (info.carry + info.base + info.bonus) as f64 * (1.0 - (1.0 - t).powi(3));
+        let cx = r.center().x;
+        self.ui.text_c(&fmt_num(total.round() as i64), cx, y, 46.0, Weight::Semi, GILT2);
+        y += 56.0;
+        let under = match (info.best, info.carry > 0) {
+            (true, _) => "New best score".to_string(),
+            (_, true) => format!("Total, with {} from earlier boards", fmt_num(info.carry as i64)),
+            _ => "Total score".to_string(),
+        };
+        self.ui.text_c(&under, cx, y, 13.0, if info.best { Weight::Semi } else { Weight::Medium }, if info.best { GILT2 } else { MUTED });
+        y += 30.0;
+        let cells = [
             ("Score", fmt_num(info.base as i64)),
             ("Time bonus", format!("+{}", fmt_num(info.bonus as i64))),
             ("Time", fmt_time(info.secs as f64)),
             ("Moves", info.moves.to_string()),
         ];
-        for (l, v) in rows.iter() {
-            self.ui.text(l, r.x, y, 15.0, Weight::Regular, MUTED);
-            self.ui.text_r(v, r.x + r.w, y, 15.0, Weight::Medium, TEXT);
-            y += 30.0;
+        let cw = (r.w - 24.0) / 4.0;
+        for (i, (l, v)) in cells.iter().enumerate() {
+            let q = Rect::new(r.x + i as f32 * (cw + 8.0), y, cw, 62.0);
+            self.ui.rrect(q.x, q.y, q.w, q.h, 16.0, Color::new(1.0, 1.0, 1.0, 0.06));
+            self.ui.rrect_line(q.x, q.y, q.w, q.h, 16.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.09));
+            self.ui.text_c(v, q.center().x, q.y + 11.0, 17.0, Weight::Semi, TEXT);
+            self.ui.text_c(l, q.center().x, q.y + 37.0, 11.5, Weight::Medium, MUTED);
         }
-        self.ui.rect(r.x, y + 2.0, r.w, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
-        y += 14.0;
-        self.ui.text("Total", r.x, y + 4.0, 17.0, Weight::Semi, TEXT);
-        self.ui.text_r(&fmt_num((info.carry + info.base + info.bonus) as i64), r.x + r.w, y - 2.0, 28.0, Weight::Semi, GILT2);
-        y += 46.0;
-        {
-            self.ui.icon(Icon::Hint, r.x, y, 20.0, GILT2);
-            let line = if info.can_next {
-                // part-way through a set: the XP comes with its last board
-                let set = season::win_xp(info.kind, info.difficulty, false, info.boards);
-                format!("Clear board {} for +{} XP", info.boards, fmt_num(set as i64))
-            } else if info.xp == 0 && info.difficulty == Difficulty::Random {
-                "Random deal · no XP".to_string()
-            } else {
-                format!("+{} XP", fmt_num(info.xp as i64))
-            };
-            let line = self.fit(&line, r.w * 0.55, 14.0);
-            self.ui.text(&line, r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
-            let gl = self.prog.game_level(info.kind);
-            let lt = format!("{} Lv {} · {}", info.kind.name(), gl.level, season::game_level_title(info.kind, gl.level));
-            self.ui.text_r(&lt, r.x + r.w, y + 1.0, 13.0, Weight::Medium, MUTED);
-        }
-        y += 30.0;
+        y += 80.0;
+        // the game's own level, filling up
+        let line = if info.can_next {
+            // part-way through a set: the XP comes with its last board
+            let set = season::win_xp(info.kind, info.difficulty, false, info.boards);
+            format!("Clear board {} for +{} XP", info.boards, fmt_num(set as i64))
+        } else if info.xp == 0 && info.difficulty == Difficulty::Random {
+            "Random deal · no XP".to_string()
+        } else {
+            format!("+{} XP", fmt_num(info.xp as i64))
+        };
+        let gl = self.prog.game_level(info.kind);
+        let accent = rgba(crate::lobby::ACCENT[kind_index(info.kind)], 1.0);
+        let line = self.fit(&line, r.w * 0.5, 14.0);
+        self.ui.text(&line, r.x, y, 14.0, Weight::Semi, GILT2);
+        let lt = self.fit(&format!("Level {} · {}", gl.level, season::game_level_title(info.kind, gl.level)), r.w * 0.48, 13.0);
+        self.ui.text_r(&lt, r.right(), y + 1.0, 13.0, Weight::Medium, accent);
+        self.bar(r.x, y + 24.0, r.w, gl.into as f32 / gl.need.max(1) as f32, accent);
+        y += 44.0;
+        let mut rewards: Vec<(Icon, String)> = vec![];
         if let Some(l) = info.game_level_up {
-            self.ui.icon(Icon::Trophy, r.x, y, 20.0, GILT2);
-            self.ui.text(&format!("{} level up! Level {l} · {}", info.kind.name(), season::game_level_title(info.kind, l)), r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
-            y += 30.0;
+            rewards.push((Icon::Trophy, format!("{} level {l}: {}", info.kind.name(), season::game_level_title(info.kind, l))));
         }
         if let Some(l) = info.level_up {
-            self.ui.icon(Icon::Trophy, r.x, y, 20.0, GILT2);
-            self.ui.text(&format!("Player level up! You reached Level {l}"), r.x + 28.0, y + 1.0, 14.0, Weight::Semi, GILT2);
-            y += 30.0;
+            rewards.push((Icon::Player, format!("You reached player level {l}")));
         }
         if let Some(d) = &info.obj_done {
-            self.ui.icon(Icon::Crown, r.x, y, 20.0, GILT2);
-            let t = self.fit(d, r.w - 28.0, 14.0);
-            self.ui.text(&t, r.x + 28.0, y + 1.0, 14.0, Weight::Medium, GILT2);
-            y += 30.0;
+            rewards.push((Icon::Crown, d.clone()));
         }
         if let Some(n) = info.event_done {
-            self.ui.icon(Icon::Trophy, r.x, y, 20.0, GILT2);
-            let t = self.fit(&format!("{n} finished — trophy earned"), r.w - 28.0, 14.0);
-            self.ui.text(&t, r.x + 28.0, y + 1.0, 14.0, Weight::Medium, GILT2);
-            y += 30.0;
+            rewards.push((Icon::Trophy, format!("{n} finished, trophy earned")));
         }
-        if !info.unlocked.is_empty() {
-            self.ui.text("Victories unlocked", r.x, y, 14.0, Weight::Semi, TEXT);
-            y += 26.0;
-            for a in info.unlocked.iter().take(4) {
-                self.ui.icon(Icon::Medal, r.x, y, 20.0, GILT2);
-                self.ui.text(a.name, r.x + 28.0, y + 1.0, 14.0, Weight::Medium, TEXT);
-                y += 30.0;
+        rewards.extend(info.unlocked.iter().take(4).map(|a| (Icon::Medal, format!("Victory: {}", a.name))));
+        for (icon, text) in rewards {
+            // a very short window shows the ones that fit
+            if y + 36.0 > r.bottom() - 56.0 {
+                break;
             }
+            self.ui.rrect(r.x, y, r.w, 36.0, 12.0, with_alpha(GILT, 0.12));
+            self.ui.icon(icon, r.x + 12.0, y + 9.0, 18.0, GILT2);
+            let text = self.fit(&text, r.w - 52.0, 14.0);
+            self.ui.text(&text, r.x + 40.0, y + 9.0, 14.0, Weight::Medium, TEXT);
+            y += 42.0;
         }
         let by = r.y + r.h - 48.0;
         let bw = (r.w - 12.0) / 2.0;
@@ -1289,8 +1264,6 @@ impl App {
         } else if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Play again", Some(Icon::Play), Style::Gold) {
             *act = Some(Act::Play(info.kind, self.prog.difficulty(info.kind)));
         }
-        let _ = Act::Close;
-        let _ = kind_index;
     }
 }
 
