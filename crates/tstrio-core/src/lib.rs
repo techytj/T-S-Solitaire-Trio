@@ -40,7 +40,8 @@ pub struct Outcome {
 }
 
 impl Game {
-    /// Deals a game. Easy/Medium (and every Pyramid level) are solver-verified.
+    /// Deals a game. Every level but Random is proven winnable; Easy and Medium
+    /// are won just by taking the obvious moves (`forgiving` in each game).
     pub fn new(kind: GameKind, seed: u32, difficulty: Difficulty) -> (Game, bool) {
         match kind {
             GameKind::Klondike => {
@@ -57,8 +58,6 @@ impl Game {
             }
         }
     }
-    /// Deals a game whose deal the solver has proven winnable, whatever the level
-    /// (used for daily challenges and events).
     /// A free-play deal; Klondike uses the player's draw count and scoring.
     pub fn new_with(kind: GameKind, seed: u32, difficulty: Difficulty, k: klondike::Options) -> (Game, bool) {
         match kind {
@@ -69,30 +68,16 @@ impl Game {
             _ => Game::new(kind, seed, difficulty),
         }
     }
+    /// Deals a game whose deal the solver has proven winnable, whatever the level
+    /// (used for daily challenges and events).
     ///
     /// Daily deals must also be relaxed: a casual player, who just takes the
     /// obvious move each turn, has to win them (`casual_win`, which also proves
-    /// them winnable), and in Pyramid and TriPeaks most random casual players
-    /// must win too (`relaxed`). Only if none turns up does it settle for a solver-proven deal.
-    /// A player's first games of each kind: a relaxed deal on Easy rules (as
-    /// for daily play), keeping the player's Klondike draw count and scoring.
-    pub fn new_starter(kind: GameKind, seed: u32, k: klondike::Options) -> (Game, bool) {
-        match kind {
-            GameKind::Klondike => {
-                let (s, _, ok) = cards::find_deal(seed, 40, |x| klondike::deal_with(x, Difficulty::Easy, k), Some(&klondike::casual_win));
-                if ok {
-                    (Game::Klondike(s), true)
-                } else {
-                    Game::new_with(kind, seed, Difficulty::Easy, k)
-                }
-            }
-            _ => Game::new_winnable(kind, seed, Difficulty::Easy),
-        }
-    }
-
+    /// them winnable), in whatever order those moves are taken (`forgiving`).
+    /// Only if none turns up does it settle for a solver-proven deal.
     pub fn new_winnable(kind: GameKind, seed: u32, difficulty: Difficulty) -> (Game, bool) {
         fn pick<S>(seed: u32, make: impl Fn(u32) -> S, casual: impl Fn(&S) -> bool, solved: impl Fn(&S) -> bool) -> (S, bool) {
-            let (s, _, ok) = cards::find_deal(seed, 40, &make, Some(&casual));
+            let (s, _, ok) = cards::find_deal(seed, cards::FORGIVING_TRIES, &make, Some(&casual));
             if ok {
                 return (s, true);
             }
@@ -101,11 +86,11 @@ impl Game {
         }
         match kind {
             GameKind::Klondike => {
-                let (s, ok) = pick(seed, |x| klondike::deal(x, difficulty), klondike::casual_win, |st| klondike::solve(st, 40_000).is_some());
+                let (s, ok) = pick(seed, |x| klondike::deal(x, difficulty), klondike::forgiving, |st| klondike::solve(st, 40_000).is_some());
                 (Game::Klondike(s), ok)
             }
             GameKind::Pyramid => {
-                let (s, ok) = pick(seed, |x| pyramid::deal(x, difficulty), pyramid::relaxed, |st| pyramid::solve(st, 25_000).is_some());
+                let (s, ok) = pick(seed, |x| pyramid::deal(x, difficulty), pyramid::forgiving, |st| pyramid::solve(st, 25_000).is_some());
                 (Game::Pyramid(s), ok)
             }
             GameKind::Tripeaks => {

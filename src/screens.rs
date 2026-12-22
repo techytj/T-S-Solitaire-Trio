@@ -16,6 +16,15 @@ pub(crate) const TILE_COLORS: [(&str, &str, &str, &str, &str); 3] = [
     ("#ffad3b", "#f58a1f", "#cf6410", "#ffb347", "#c2560e"),
     ("#57c96a", "#36a84c", "#227a35", "#7fe07a", "#1f7a30"),
 ];
+
+/// The Settings groups: icon, name, and the short name for the tabs on a phone.
+const SETTINGS: [(Icon, &str, &str); 4] = [
+    (Icon::Cards, "Cards & table", "Cards"),
+    (Icon::Sound, "Sound", "Sound"),
+    (Icon::Suit(0), "Klondike", "Klondike"),
+    (Icon::Gear, "App", "App"),
+];
+
 pub(crate) fn kind_index(k: GameKind) -> usize {
     match k {
         GameKind::Klondike => 0,
@@ -40,6 +49,7 @@ pub(crate) enum Act {
     /// web: put the game on the device
     Install,
     Undo,
+    UndoAll,
     Hint,
     ToggleSolver,
     /// go back to where the game can be won (true: with the Solver on)
@@ -92,6 +102,7 @@ impl App {
             Act::Open(m) => self.open_modal(m),
             Act::Install => crate::web::install(),
             Act::Undo => self.undo(),
+            Act::UndoAll => self.undo_all(),
             Act::Hint => self.hint(),
             Act::ToggleSolver => self.toggle_solver(),
             Act::Rescue(guide) => self.rescue(guide),
@@ -137,7 +148,7 @@ impl App {
         let time = fmt_time(p.elapsed(self.now));
         let moves = p.game.moves().to_string();
         let can_undo = !p.history.is_empty() && !p.finished;
-        let started = !p.history.is_empty();
+        let can_undo_all = p.can_undo_all();
         let finished = p.finished;
         let solver_on = self.solver_on();
         let (slabel, sstate) = self.solver_label();
@@ -268,7 +279,7 @@ impl App {
             (0, Icon::Add, "New", true),
             (1, Icon::Key, &slabel, true),
             (2, Icon::Hint, "Hint", !finished),
-            (3, Icon::Recycle, "Restart", started && !finished),
+            (3, Icon::UndoAll, "Undo all", can_undo_all),
             (4, Icon::Undo, "Undo", can_undo),
             (5, Icon::Dots, "More", true),
         ];
@@ -326,7 +337,7 @@ impl App {
                     1 if sstate == SolverState::Lost => Act::Open(Modal::Rescue),
                     1 => Act::ToggleSolver,
                     2 => Act::Hint,
-                    3 => Act::Restart,
+                    3 => Act::UndoAll,
                     4 => Act::Undo,
                     _ => Act::Open(Modal::Menu { in_game: true }),
                 });
@@ -407,20 +418,26 @@ impl App {
 
     /// "No more moves": how far back the game can still be won, and the other ways out.
     fn stuck_body(&mut self, act: &mut Option<Act>) -> bool {
+        // sideways phones: wider and shorter, with more buttons in a row
+        let low = self.ui.h < 480.0 && self.ui.w >= 600.0;
         let top_rows = match self.play.as_ref().and_then(|p| p.guide.outlook.as_ref()) {
-            Some(Outlook::Rescue(_)) => 2.0,
+            Some(Outlook::Rescue(_)) => if low { 1.0 } else { 2.0 },
             Some(Outlook::Good) => 1.0,
             _ => 0.0,
         };
-        let (r, close) = self.dialog("No more moves", 460.0, if self.guided() { 280.0 + 56.0 * top_rows } else { 290.0 }, true);
+        let (r, close) = self.dialog("No more moves", if low { 600.0 } else { 460.0 }, if self.guided() { (if low { 280.0 } else { 336.0 }) + 56.0 * top_rows } else { 290.0 }, true);
         let mut keep = !close;
         if !self.guided() {
             let text = "There are no plays left here. Undo a few moves, or start this deal again: every daily deal is proven to reach its goal.";
             self.ui.text_wrap(text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
             let bw = (r.w - 10.0) / 2.0;
             let by = r.bottom() - 102.0;
-            if self.ui.button(Rect::new(r.x, by, r.w, 46.0), "Undo", Some(Icon::Undo), Style::Gold) {
+            if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Gold) {
                 *act = Some(Act::Undo);
+                keep = false;
+            }
+            if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Undo all", Some(Icon::UndoAll), Style::Glass) {
+                *act = Some(Act::UndoAll);
                 keep = false;
             }
             if self.ui.button(Rect::new(r.x, by + 56.0, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
@@ -440,14 +457,19 @@ impl App {
         };
         self.ui.text_wrap(&text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
         let bw = (r.w - 10.0) / 2.0;
-        let mut by = r.bottom() - 102.0 - 56.0 * top_rows;
+        let mut by = r.bottom() - if low { 102.0 } else { 158.0 } - 56.0 * top_rows;
         match back {
             Some(n) => {
-                if self.ui.button(Rect::new(r.x, by, r.w, 46.0), &format!("Go back {}", moves_word(n)), Some(Icon::Undo), Style::Gold) {
+                let (one, two) = if low {
+                    (Rect::new(r.x, by, bw, 46.0), Rect::new(r.x + bw + 10.0, by, bw, 46.0))
+                } else {
+                    (Rect::new(r.x, by, r.w, 46.0), Rect::new(r.x, by + 56.0, r.w, 46.0))
+                };
+                if self.ui.button(one, &format!("Go back {}", moves_word(n)), Some(Icon::Undo), Style::Gold) {
                     *act = Some(Act::Rescue(false));
                     keep = false;
                 }
-                if self.ui.button(Rect::new(r.x, by + 56.0, r.w, 46.0), "Go back and show me how", Some(Icon::Key), Style::Glass) {
+                if self.ui.button(two, "Go back and show me how", Some(Icon::Key), Style::Glass) {
                     *act = Some(Act::Rescue(true));
                     keep = false;
                 }
@@ -463,23 +485,31 @@ impl App {
             }
         }
         by += 56.0 * top_rows;
-        let can_undo = self.play.as_ref().is_some_and(|p| !p.history.is_empty());
-        if can_undo && self.ui.button(Rect::new(r.x, by, bw, 46.0), "Undo", Some(Icon::Undo), Style::Glass) {
+        // Undo, Undo all, Restart, New game, Home: two to a row, or three when low
+        let cell = |i: usize| {
+            let n = if low { [3.0, 2.0][(i > 2) as usize] } else if i == 4 { 1.0 } else { 2.0 };
+            let (row, col) = if low { (i / 3, i % 3) } else { (i / 2, i % 2) };
+            let cw = (r.w - 10.0 * (n - 1.0)) / n;
+            Rect::new(r.x + col as f32 * (cw + 10.0), by + row as f32 * 56.0, cw, 46.0)
+        };
+        if self.ui.button(cell(0), "Undo", Some(Icon::Undo), Style::Glass) {
             *act = Some(Act::Undo);
             keep = false;
         }
-        let rr = if can_undo { Rect::new(r.x + bw + 10.0, by, bw, 46.0) } else { Rect::new(r.x, by, r.w, 46.0) };
-        if self.ui.button(rr, "Restart", Some(Icon::Recycle), Style::Glass) {
+        if self.ui.button(cell(1), "Undo all", Some(Icon::UndoAll), Style::Glass) {
+            *act = Some(Act::UndoAll);
+            keep = false;
+        }
+        if self.ui.button(cell(2), "Restart", Some(Icon::Recycle), Style::Glass) {
             *act = Some(Act::Restart);
         }
-        by += 56.0;
-        if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
-            *act = Some(Act::Home);
-        }
-        if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "New game", None, Style::Glass) {
+        if self.ui.button(cell(3), "New game", None, Style::Glass) {
             let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
             // no moves are left, so there is nothing to lose: no need to ask
             *act = Some(Act::PlayNow(k, self.prog.difficulty(k)));
+        }
+        if self.ui.button(cell(4), "Home", Some(Icon::Grid), Style::Glass) {
+            *act = Some(Act::Home);
         }
         keep
     }
@@ -541,12 +571,12 @@ impl App {
         let mut act: Option<Act> = None;
         let mut next: Option<Modal> = None;
         match &m {
-            Modal::Settings { confirm_reset } => {
-                let (r, close) = self.dialog("Settings", 560.0, 750.0, true);
+            Modal::Settings { tab, confirm_reset } => {
+                let (r, close) = self.dialog("Settings", 740.0, 560.0, true);
                 keep &= !close;
-                let mut confirm = *confirm_reset;
-                self.settings_body(r, &mut confirm, &mut act);
-                next = Some(Modal::Settings { confirm_reset: confirm });
+                let (mut tab, mut confirm) = (*tab, *confirm_reset);
+                self.settings_body(r, &mut tab, &mut confirm, &mut act);
+                next = Some(Modal::Settings { tab, confirm_reset: confirm });
             }
             Modal::Stats => {
                 let (r, close) = self.dialog("Statistics", 640.0, 620.0, true);
@@ -704,6 +734,11 @@ impl App {
                 next = Some(Modal::Players { erase: e });
             }
             Modal::Naming { slot } => keep &= self.naming_body(*slot),
+            Modal::Help { kind, page, pos, first } => {
+                let (mut page, mut pos) = (*page, *pos);
+                keep &= self.help_body(*kind, &mut page, &mut pos, *first);
+                next = Some(Modal::Help { kind: *kind, page, pos, first: *first });
+            }
             Modal::Menu { in_game } => {
                 let (a, close) = self.more_sheet(*in_game);
                 keep &= !close;
@@ -714,7 +749,7 @@ impl App {
             }
         }
         if keep && self.modal.is_none() {
-            if next.is_some() {
+            if next.is_some() && !matches!(next, Some(Modal::Help { .. })) {
                 self.modal_press = self.ui.press_id;
             }
             self.modal = Some(next.unwrap_or(m));
@@ -734,171 +769,218 @@ impl App {
         self.modal_scroll = self.modal_scroll.clamp(0.0, (content_h - r.h).max(0.0));
     }
 
-    fn settings_body(&mut self, r: Rect, confirm: &mut bool, act: &mut Option<Act>) {
+    /// Settings in groups (`SETTINGS`): a list down the side on wide screens, tabs on phones.
+    fn settings_body(&mut self, r: Rect, tab: &mut usize, confirm: &mut bool, act: &mut Option<Act>) {
+        let mut pick = None;
+        let list = r.w >= 520.0;
+        let r = if list {
+            let lw = 170.0;
+            let rh = ((r.h + 6.0) / SETTINGS.len() as f32 - 6.0).min(46.0);
+            for (i, (icon, name, _)) in SETTINGS.iter().enumerate() {
+                let b = Rect::new(r.x - 8.0, r.y + i as f32 * (rh + 6.0), lw, rh);
+                let on = i == *tab;
+                let hov = self.ui.hover(b);
+                if on {
+                    self.ui.rrect(b.x, b.y, b.w, b.h, 14.0, rgba("#e8c877", 0.14));
+                    self.ui.rrect_line(b.x, b.y, b.w, b.h, 14.0, 1.0, rgba("#e8c877", 0.45));
+                } else if hov {
+                    self.ui.hand = true;
+                    self.ui.rrect(b.x, b.y, b.w, b.h, 14.0, Color::new(1.0, 1.0, 1.0, 0.07));
+                }
+                let c = if on { GILT2 } else { MUTED };
+                self.ui.icon(*icon, b.x + 14.0, b.y + (rh - 20.0) / 2.0, 20.0, c);
+                self.ui.text(name, b.x + 44.0, b.y + rh / 2.0 - 9.0, 14.5, Weight::Medium, if on { TEXT } else { MUTED });
+                if self.ui.click(b) {
+                    pick = Some(i);
+                }
+            }
+            let x = r.x + lw + 14.0;
+            self.ui.rect(x - 11.0, r.y, 1.0, r.h, Color::new(1.0, 1.0, 1.0, 0.10));
+            Rect::new(x + 10.0, r.y, r.right() - x - 10.0, r.h)
+        } else {
+            let names = SETTINGS.map(|s| s.2);
+            pick = self.ui.segmented(Rect::new(r.x, r.y, r.w, 40.0), &names, *tab);
+            Rect::new(r.x, r.y + 58.0, r.w, r.h - 58.0)
+        };
+        if let Some(i) = pick.filter(|i| i != tab) {
+            self.ui.sounds_clicked = true;
+            (*tab, *confirm) = (i, false);
+            self.modal_scroll = 0.0;
+            self.settings_h = 1.0e7;
+        }
         self.scroll_area(r, self.settings_h);
-        self.ui.clip(Some(r));
-        let mut y = r.y - self.modal_scroll;
+        // (room for the ring around the first card back)
+        self.ui.clip(Some(Rect::new(r.x - 6.0, r.y, r.w + 12.0, r.h)));
+        let mut y = r.y + 4.0 - self.modal_scroll;
         let x = r.x;
         let w = r.w;
         let mut changed = false;
         let s = &self.prog.settings;
         let (sound, ac, rm, vol) = (s.sound, s.auto_complete, s.reduce_motion, s.volume);
-        if self.ui.toggle(Rect::new(x, y, w, 44.0), "Sound effects", "", sound) {
-            self.prog.settings.sound = !sound;
-            changed = true;
-        }
-        y += 52.0;
-        // volume slider
-        self.ui.text("Volume", x, y + 8.0, 15.0, Weight::Medium, TEXT);
-        let tx = x + 110.0;
-        let tw = w - 110.0;
-        let track = Rect::new(tx, y + 8.0, tw, 20.0);
-        self.ui.rrect(tx, y + 15.0, tw, 6.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.14));
-        self.ui.rrect_grad(tx, y + 15.0, tw * vol, 6.0, 3.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
-        self.ui.circle(tx + tw * vol, y + 18.0, 10.0, WHITE);
-        if self.ui.live() && self.ui.down && Rect::new(track.x - 10.0, track.y - 8.0, track.w + 20.0, track.h + 16.0).contains(self.ui.press_at) {
-            let v = ((self.ui.mouse.x - tx) / tw).clamp(0.0, 1.0);
-            if (v - vol).abs() > 0.001 {
-                self.prog.settings.volume = v;
-                changed = true;
-            }
-        }
-        if self.ui.live() && self.ui.released && Rect::new(track.x - 10.0, track.y - 8.0, track.w + 20.0, track.h + 16.0).contains(self.ui.press_at) {
-            self.ui.sounds_clicked = true;
-        }
-        y += 52.0;
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Offer Auto-complete", "A button plays the rest in Klondike", ac) {
-            self.prog.settings.auto_complete = !ac;
-            changed = true;
-        }
-        y += 60.0;
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Reduce motion", "Quicker, calmer card movement", rm) {
-            self.prog.settings.reduce_motion = !rm;
-            changed = true;
-        }
-        y += 60.0;
-        let er = self.prog.settings.easy_read;
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Large, easy-read cards", "Much bigger numbers and suits", er) {
-            self.prog.settings.easy_read = !er;
-            self.dirty = true;
-            changed = true;
-        }
-        y += 66.0;
-        // Klondike options
-        self.ui.text("Klondike options", x, y, 15.0, Weight::Semi, GILT2);
-        y += 22.0;
-        self.ui.text("Draw and scoring start with your next deal.", x, y, 12.0, Weight::Regular, MUTED);
-        y += 26.0;
-        let ks = self.prog.settings.clone();
-        let scoring_i = klondike::Scoring::ALL.iter().position(|&s| s == ks.k_scoring).unwrap_or(0);
-        let rows: [(&str, Vec<&str>, usize); 5] = [
-            ("Cards per draw", vec!["Draw 1", "Draw 3"], if ks.k_draw == 3 { 1 } else { 0 }),
-            ("Scoring type", vec!["Standard", "Las Vegas", "Cumulative"], scoring_i),
-            ("Layout style", vec!["Classic", "Compact"], ks.k_compact as usize),
-            ("Layout direction", vec!["Left", "Right"], ks.k_right as usize),
-            ("Solver hints", vec!["Off", "On"], ks.k_solver as usize),
-        ];
-        // label beside the switch on wide dialogs, above it on phones
-        let side = w >= 470.0;
-        for (i, (label, opts, cur)) in rows.iter().enumerate() {
-            let (sx, sy, sw) = if side { (x + 200.0, y, w - 200.0) } else { (x, y + 22.0, w) };
-            self.ui.text(label, x, if side { y + 9.0 } else { y }, 14.0, Weight::Medium, TEXT);
-            if let Some(n) = self.ui.segmented(Rect::new(sx, sy, sw, 34.0), opts, *cur) {
-                let s = &mut self.prog.settings;
-                match i {
-                    0 => s.k_draw = if n == 1 { 3 } else { 1 },
-                    1 => s.k_scoring = klondike::Scoring::ALL[n],
-                    2 => s.k_compact = n == 1,
-                    3 => s.k_right = n == 1,
-                    _ => s.k_solver = n == 1,
+        match *tab {
+            0 => {
+                self.ui.text("Card back", x, y, 14.0, Weight::Medium, TEXT);
+                y += 28.0;
+                let n = art::BACKS.len() as f32;
+                let cw = ((w - (n - 1.0) * 12.0) / n).min(72.0);
+                let px = (cw * self.ui.u).round() as u32;
+                self.ensure_thumbs(px);
+                let cur_back = self.prog.settings.back.clone();
+                for (i, b) in art::BACKS.iter().enumerate() {
+                    let bx = x + i as f32 * (cw + 12.0);
+                    let rr = Rect::new(bx, y, cw, cw * 1.4);
+                    if let Some((_, th)) = &self.thumbs {
+                        draw_texture_ex(&th[i], bx * self.ui.u, y * self.ui.u, WHITE, DrawTextureParams { dest_size: Some(vec2(cw * self.ui.u, cw * 1.4 * self.ui.u)), ..Default::default() });
+                    }
+                    if b.key == cur_back {
+                        self.ui.rrect_line(bx - 4.0, y - 4.0, cw + 8.0, cw * 1.4 + 8.0, 10.0, 2.5, GILT2);
+                    } else if self.ui.hover(rr) {
+                        self.ui.hand = true;
+                        self.ui.rrect_line(bx - 4.0, y - 4.0, cw + 8.0, cw * 1.4 + 8.0, 10.0, 1.5, Color::new(1.0, 1.0, 1.0, 0.3));
+                    }
+                    self.ui.text_c(b.name, bx + cw / 2.0, y + cw * 1.4 + 8.0, 12.0, Weight::Regular, MUTED);
+                    if self.ui.click(rr) {
+                        self.prog.settings.back = b.key.to_string();
+                        self.ui.sounds_clicked = true;
+                        changed = true;
+                    }
                 }
-                changed = true;
+                y += cw * 1.4 + 40.0;
+                self.ui.text("Table felt", x, y, 14.0, Weight::Medium, TEXT);
+                y += 30.0;
+                let fw = ((w - (n - 1.0) * 12.0) / n).min(72.0);
+                let cur_felt = self.prog.settings.felt.clone();
+                for (i, f) in art::FELTS.iter().enumerate() {
+                    let fx = x + i as f32 * (fw + 12.0);
+                    let rr = Rect::new(fx, y, fw, 44.0);
+                    self.ui.rrect_grad(fx, y, fw, 44.0, 12.0, rgba(f.stops[0], 1.0), rgba(f.stops[2], 1.0));
+                    if f.key == cur_felt {
+                        self.ui.rrect_line(fx - 4.0, y - 4.0, fw + 8.0, 52.0, 15.0, 2.5, GILT2);
+                    } else if self.ui.hover(rr) {
+                        self.ui.hand = true;
+                    }
+                    self.ui.text_c(f.name, fx + fw / 2.0, y + 52.0, 12.0, Weight::Regular, MUTED);
+                    if self.ui.click(rr) {
+                        self.prog.settings.felt = f.key.to_string();
+                        self.ui.sounds_clicked = true;
+                        changed = true;
+                    }
+                }
+                y += 84.0;
+                let er = self.prog.settings.easy_read;
+                if self.ui.toggle(Rect::new(x, y, w, 48.0), "Large, easy-read cards", "Much bigger numbers and suits", er) {
+                    self.prog.settings.easy_read = !er;
+                    self.dirty = true;
+                    changed = true;
+                }
+                y += 64.0;
+                if self.ui.toggle(Rect::new(x, y, w, 48.0), "Reduce motion", "Quicker, calmer card movement", rm) {
+                    self.prog.settings.reduce_motion = !rm;
+                    changed = true;
+                }
+                y += 60.0;
             }
-            y += if side { 48.0 } else { 66.0 };
+            1 => {
+                if self.ui.toggle(Rect::new(x, y, w, 44.0), "Sound effects", "", sound) {
+                    self.prog.settings.sound = !sound;
+                    changed = true;
+                }
+                y += 52.0;
+                // volume slider
+                self.ui.text("Volume", x, y + 8.0, 15.0, Weight::Medium, TEXT);
+                let tx = x + 110.0;
+                let tw = w - 110.0;
+                let track = Rect::new(tx, y + 8.0, tw, 20.0);
+                self.ui.rrect(tx, y + 15.0, tw, 6.0, 3.0, Color::new(1.0, 1.0, 1.0, 0.14));
+                self.ui.rrect_grad(tx, y + 15.0, tw * vol, 6.0, 3.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
+                self.ui.circle(tx + tw * vol, y + 18.0, 10.0, WHITE);
+                if self.ui.live() && self.ui.down && Rect::new(track.x - 10.0, track.y - 8.0, track.w + 20.0, track.h + 16.0).contains(self.ui.press_at) {
+                    let v = ((self.ui.mouse.x - tx) / tw).clamp(0.0, 1.0);
+                    if (v - vol).abs() > 0.001 {
+                        self.prog.settings.volume = v;
+                        changed = true;
+                    }
+                }
+                if self.ui.live() && self.ui.released && Rect::new(track.x - 10.0, track.y - 8.0, track.w + 20.0, track.h + 16.0).contains(self.ui.press_at) {
+                    self.ui.sounds_clicked = true;
+                }
+                y += 52.0;
+            }
+            2 => {
+                let ks = self.prog.settings.clone();
+                let scoring_i = klondike::Scoring::ALL.iter().position(|&s| s == ks.k_scoring).unwrap_or(0);
+                let rows: [(&str, Vec<&str>, usize); 5] = [
+                    ("Cards per draw", vec!["Draw 1", "Draw 3"], if ks.k_draw == 3 { 1 } else { 0 }),
+                    ("Scoring type", vec!["Standard", "Las Vegas", "Cumulative"], scoring_i),
+                    ("Layout style", vec!["Classic", "Compact"], ks.k_compact as usize),
+                    ("Layout direction", vec!["Left", "Right"], ks.k_right as usize),
+                    ("Solver hints", vec!["Off", "On"], ks.k_solver as usize),
+                ];
+                // label beside the switch on wide dialogs, above it on phones
+                let side = w >= 470.0;
+                for (i, (label, opts, cur)) in rows.iter().enumerate() {
+                    let (sx, sy, sw) = if side { (x + 200.0, y, w - 200.0) } else { (x, y + 22.0, w) };
+                    self.ui.text(label, x, if side { y + 9.0 } else { y }, 14.0, Weight::Medium, TEXT);
+                    if let Some(n) = self.ui.segmented(Rect::new(sx, sy, sw, 34.0), opts, *cur) {
+                        let s = &mut self.prog.settings;
+                        match i {
+                            0 => s.k_draw = if n == 1 { 3 } else { 1 },
+                            1 => s.k_scoring = klondike::Scoring::ALL[n],
+                            2 => s.k_compact = n == 1,
+                            3 => s.k_right = n == 1,
+                            _ => s.k_solver = n == 1,
+                        }
+                        changed = true;
+                    }
+                    y += if side { 48.0 } else { 66.0 };
+                }
+                if ks.k_scoring == klondike::Scoring::Cumulative {
+                    let t = format!("Vegas bank: {}", fmt_money(self.prog.vegas_bank));
+                    self.ui.text(&t, x, y + 2.0, 13.0, Weight::Medium, GILT);
+                    if self.prog.vegas_bank != 0 && self.ui.button(Rect::new(x + w - 140.0, y - 6.0, 140.0, 32.0), "Reset bank", None, Style::Glass) {
+                        self.prog.vegas_bank = 0;
+                        changed = true;
+                    }
+                    y += 44.0;
+                }
+                self.ui.text("Draw and scoring start with your next deal.", x, y, 12.0, Weight::Regular, MUTED);
+                y += 28.0;
+                if self.ui.toggle(Rect::new(x, y, w, 48.0), "Offer Auto-complete", "A button plays the rest in Klondike", ac) {
+                    self.prog.settings.auto_complete = !ac;
+                    changed = true;
+                }
+                y += 60.0;
+            }
+            _ => {
+                y = self.updates_section(x, y, w);
+                y += 14.0;
+                self.ui.rect(x, y, w, 1.0, Color::new(1.0, 1.0, 1.0, 0.10));
+                y += 20.0;
+                self.ui.text("Progress", x, y, 15.0, Weight::Semi, GILT2);
+                y += 24.0;
+                self.ui.text("Erases levels, statistics and victories.", x, y, 13.0, Weight::Regular, MUTED);
+                y += 28.0;
+                let label = if *confirm { "Click again to erase all progress" } else { "Reset all progress" };
+                let lw = self.ui.measure(label, 14.0, Weight::Medium) + 40.0;
+                if self.ui.button(Rect::new(x, y, lw, 40.0), label, None, Style::Glass) {
+                    if *confirm {
+                        *act = Some(Act::Reset);
+                    } else {
+                        *confirm = true;
+                    }
+                }
+                y += 48.0;
+            }
         }
-        if ks.k_scoring == klondike::Scoring::Cumulative {
-            let t = format!("Vegas bank: {}", fmt_money(self.prog.vegas_bank));
-            self.ui.text(&t, x, y + 2.0, 13.0, Weight::Medium, GILT);
-            if self.prog.vegas_bank != 0 && self.ui.button(Rect::new(x + w - 140.0, y - 6.0, 140.0, 32.0), "Reset bank", None, Style::Glass) {
-                self.prog.vegas_bank = 0;
-                changed = true;
-            }
-        }
-        y += 44.0;
-        self.ui.text("Card back", x, y, 15.0, Weight::Medium, TEXT);
-        y += 28.0;
-        let n = art::BACKS.len() as f32;
-        let cw = ((w - (n - 1.0) * 12.0) / n).min(72.0);
-        let px = (cw * self.ui.u).round() as u32;
-        self.ensure_thumbs(px);
-        let cur_back = self.prog.settings.back.clone();
-        for (i, b) in art::BACKS.iter().enumerate() {
-            let bx = x + i as f32 * (cw + 12.0);
-            let rr = Rect::new(bx, y, cw, cw * 1.4);
-            if let Some((_, th)) = &self.thumbs {
-                draw_texture_ex(&th[i], bx * self.ui.u, y * self.ui.u, WHITE, DrawTextureParams { dest_size: Some(vec2(cw * self.ui.u, cw * 1.4 * self.ui.u)), ..Default::default() });
-            }
-            if b.key == cur_back {
-                self.ui.rrect_line(bx - 4.0, y - 4.0, cw + 8.0, cw * 1.4 + 8.0, 10.0, 2.5, GILT2);
-            } else if self.ui.hover(rr) {
-                self.ui.hand = true;
-                self.ui.rrect_line(bx - 4.0, y - 4.0, cw + 8.0, cw * 1.4 + 8.0, 10.0, 1.5, Color::new(1.0, 1.0, 1.0, 0.3));
-            }
-            self.ui.text_c(b.name, bx + cw / 2.0, y + cw * 1.4 + 8.0, 12.0, Weight::Regular, MUTED);
-            if self.ui.click(rr) {
-                self.prog.settings.back = b.key.to_string();
-                self.ui.sounds_clicked = true;
-                changed = true;
-            }
-        }
-        y += cw * 1.4 + 40.0;
-        self.ui.text("Table felt", x, y, 15.0, Weight::Medium, TEXT);
-        y += 30.0;
-        let fw = ((w - (n - 1.0) * 12.0) / n).min(72.0);
-        let cur_felt = self.prog.settings.felt.clone();
-        for (i, f) in art::FELTS.iter().enumerate() {
-            let fx = x + i as f32 * (fw + 12.0);
-            let rr = Rect::new(fx, y, fw, 44.0);
-            self.ui.rrect_grad(fx, y, fw, 44.0, 12.0, rgba(f.stops[0], 1.0), rgba(f.stops[2], 1.0));
-            if f.key == cur_felt {
-                self.ui.rrect_line(fx - 4.0, y - 4.0, fw + 8.0, 52.0, 15.0, 2.5, GILT2);
-            } else if self.ui.hover(rr) {
-                self.ui.hand = true;
-            }
-            self.ui.text_c(f.name, fx + fw / 2.0, y + 52.0, 12.0, Weight::Regular, MUTED);
-            if self.ui.click(rr) {
-                self.prog.settings.felt = f.key.to_string();
-                self.ui.sounds_clicked = true;
-                changed = true;
-            }
-        }
-        y += 90.0;
-        let fps = self.prog.settings.show_fps;
-        let hint = if cfg!(target_arch = "wasm32") {
-            "Frames per second in the corner"
-        } else if cfg!(target_os = "macos") {
-            "Frames per second in the corner (Cmd+Shift+F)"
-        } else {
-            "Frames per second in the corner (Ctrl+Shift+F)"
-        };
-        if self.ui.toggle(Rect::new(x, y, w, 48.0), "Show frame rate", hint, fps) {
-            self.prog.settings.show_fps = !fps;
-            changed = true;
-        }
-        y += 72.0;
-        y = self.updates_section(x, y, w);
-        y += 28.0;
-        let label = if *confirm { "Click again to erase all progress" } else { "Reset all progress" };
-        let lw = self.ui.measure(label, 14.0, Weight::Medium) + 40.0;
-        if self.ui.button(Rect::new(x, y, lw, 40.0), label, None, Style::Glass) {
-            if *confirm {
-                *act = Some(Act::Reset);
-            } else {
-                *confirm = true;
-            }
-        }
-        self.settings_h = y + 40.0 + 12.0 + self.modal_scroll - r.y;
+        self.settings_h = y + 4.0 + self.modal_scroll - r.y;
         self.ui.clip(None);
+        // more below or above: a slim scroll bar in the margin
+        if self.settings_h > r.h + 1.0 {
+            let th = (r.h * r.h / self.settings_h).max(30.0);
+            let ty = r.y + (r.h - th) * (self.modal_scroll / (self.settings_h - r.h)).clamp(0.0, 1.0);
+            self.ui.rrect(r.right() + 11.0, r.y, 4.0, r.h, 2.0, Color::new(1.0, 1.0, 1.0, 0.07));
+            self.ui.rrect(r.right() + 11.0, ty, 4.0, th, 2.0, rgba("#e8c877", 0.65));
+        }
         if changed {
             self.persist();
         }
@@ -1474,12 +1556,5 @@ impl App {
             bx += bw + 12.0;
         }
         y + 56.0
-    }
-
-    /// The frame-rate counter, top left.
-    pub fn draw_fps(&self, label: &str) {
-        let tw = self.ui.measure(label, 12.0, Weight::Medium);
-        self.ui.rrect(10.0, 10.0, tw + 20.0, 26.0, 8.0, Color::new(0.02, 0.04, 0.11, 0.82));
-        self.ui.text(label, 20.0, 15.0, 12.0, Weight::Medium, TEXT);
     }
 }

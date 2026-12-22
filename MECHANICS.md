@@ -20,8 +20,9 @@ as the earlier browser version. Retry seeds are `base + i × 7919` (`cards.rs:12
 
 | Value | Easy | Medium | Hard | Source |
 |---|---|---|---|---|
-| Cards drawn | option | option | option | Settings → Klondike options (daily challenges and events: always 1) |
+| Cards drawn | option | option | option | Settings → Klondike (daily challenges and events: always 1) |
 | Deal proven winnable | yes | yes | yes | `klondike.rs` `new_game_with`, solver budget 30,000 nodes, under the player's draw count and Vegas pass limit |
+| Obvious moves win | yes | yes | no | `forgiving`, see below |
 | Stock passes | unlimited | unlimited | unlimited | `klondike.rs:160-170` |
 
 Scoring (`klondike.rs:165-215`): waste→foundation +10, waste→tableau +5,
@@ -33,7 +34,7 @@ rest can play itself, the player is told once and an Auto-complete button appear
 default; key A). Nothing moves until it is pressed; then one card goes every 0.095 s (0.04 s with
 reduce motion).
 
-### Klondike options (Settings → Klondike options)
+### Klondike options (Settings → Klondike)
 
 - **Cards per draw:** Draw 1 or Draw 3 (free play; daily challenges and events keep their own rules).
 - **Scoring:** Standard (above); **Las Vegas** — each deal costs $52, each card sent to a foundation
@@ -65,7 +66,7 @@ reduce motion).
   `examples/winnable_bench.rs` (1,260 deals, all proven; slowest 0.44 s, Klondike Hard Draw 1).
 - **No more moves:** after each move a search (3,000 positions) checks whether any sequence of plays,
   stock passes included, can still turn a card face up or reach a foundation. If not, the
-  "No more moves" box offers Undo, Restart, Home and New game (once per position; Undo re-arms it).
+  "No more moves" box offers Undo, Undo all, Restart, Home and New game (once per position; Undo re-arms it).
 
 ## Pyramid (`pyramid.rs`)
 
@@ -103,7 +104,7 @@ Win bonus (`app.rs:957`): `max(180 − seconds, 0) × 5`. "Next board" carries t
 
 Tap/click a card = best move (Klondike foundation first; Pyramid select then pair).
 Drag (starts after 6 px) for Klondike. Click stock or Space/Enter = draw.
-Ctrl/Cmd+Z undo, H hint, N new-game dialog, F11 full screen, Esc close / home.
+Ctrl/Cmd+Z undo, with Shift undo all, H hint, N new-game dialog, F11 full screen, Esc close / home.
 Undo: up to 400 steps (`app.rs:705`), restores score too, but marks the game "used undo"
 (breaks No-Undo goals). Hint: Klondike shows the top-ranked candidate move, or the stock (`klondike.rs:342-350`);
 Pyramid and TriPeaks ask the solver (6,000 / 8,000 nodes) and fall back to any legal move.
@@ -114,7 +115,7 @@ The highlight pulses for 1.7 s.
 Top bar 64 px (56 px under 640 px wide): Back square (to home), XP pill with the game's level ball and
 that game's total XP, "Score: N" on the right. Second line (44 / 34 px): level and rules on the left,
 moves and time on the right. Bottom toolbar 74 px (64 px on phones), up to 720 px wide: New (picks a
-level), Solver (switches Solver hints on/off), Hint, Undo All (restart this deal), Undo, More (menu:
+level), Solver (switches Solver hints on/off), Hint, Undo all (`undo_all`: back to the deal, clock keeps going, counts as Undo), Undo, More (menu: Restart,
 Home, Daily challenges, Victories, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
 Pyramid and TriPeaks draw a darker band behind the stock row. Pyramid shows a pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the
 table's top-right corner, shrunk to stay clear of the pyramid; the selected card's row lights up (`table.rs` `pairs_chart`).
@@ -137,7 +138,6 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 - Win XP (APK rewards table, `win_xp`): Klondike 300 / 500 / 700 / 1,000 / 2,000 / 3,000; Pyramid and TriPeaks
   for a set of 1 board 150 / 250 / 350 / 500 / 800 / 1,600, 2 boards 400 / 600 / 800 / 1,200 / 2,000 / 4,000,
   3 boards 700 / 1,000 / 1,500 / 2,000 / 3,000 / 6,000, paid when the set's last board is cleared. Losses earn no XP.
-  Starter (super-easy) deals are only used when Easy is picked.
 - Daily challenge XP by tier 300/500/1000/2000/3000; event stages 300/500/1000; event finished +300.
   Achievements give points, not XP.
 - Daily challenges: 3 a day, one per game (Klondike, Pyramid, TriPeaks), each at a tier picked at random from the date (Easy … Expert, never Grandmaster), with at most one Expert a day, and on that day the other two are Easy; otherwise at most two Medium (`DAILY_TIERS`, `MAX_MEDIUM_PER_DAY`, `daily_tiers`); a perfect day is all 3 (`season.rs` `challenges_for`).
@@ -175,15 +175,18 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 - Daily deals are meant to be fun: every challenge and event stage deals on Easy rules
   (`Tier::rules`), and `Game::new_winnable` only accepts a deal a casual player wins by taking the
   obvious move each turn (`casual_win` in each game; Klondike follows the Hint, Pyramid takes any King
-  or pair, TriPeaks plays any fitting card from the lowest row). Pyramid and TriPeaks deals must also
-  be `relaxed`: at least half of 40 random casual players win (`RELAXED_PLAYERS`, `RELAXED_SHARE`,
-  seeded from the deal) and TriPeaks' casual line reaches a streak of 6 (`RELAXED_STREAK`). The playout is
+  or pair, TriPeaks plays any fitting card from the lowest row) and that is `forgiving` (see "How deals are
+  picked"); TriPeaks' casual line also reaches a streak of 6 (`RELAXED_STREAK`). The playout is
   also the proof the deal is winnable, and `Game::solve` falls back to it, so the Solver always has a line. Test:
   `tests/daily_deals_relaxed.rs` (61 days × 6 deals). The tier changes only the goal and the XP.
   Goals are gentle: win, a roomy time limit (6–15 min), no Undo, 400+ points, streak 5–6, or 2 peaks
   (`season.rs` `templates`).
 - Legacy: `progress.rs` still has an older one-per-game daily system (`daily_for`, `goals`);
   nothing in the app calls it any more. The live system is `season.rs`.
+- How to play (`help.rs`): four panels per game, words from `Rules` (the game on the table, or the next deal's). Offered
+  once before a player's first game of each kind (`Settings::help_seen`); the clock stops while it is open (`help_clock`).
+- Settings are in four groups (`screens.rs` `SETTINGS`): Cards & table, Sound, Klondike, App (updates and reset);
+  a side list on wide screens, tabs on phones.
 - Settings defaults (`progress.rs:67-94`): sound on, volume 0.8, back "midnight", felt
   "emerald", auto-complete on, reduce motion off, every game on Easy.
 
@@ -226,21 +229,21 @@ TriPeaks' streak tone already restarts on every draw (`app.rs` `do_move`, `Play:
   (`#[serde(default)]`) or set `TSTRIO_DATA_DIR` while developing.
 - macroquad has no "open without focus" option, so the `--screenshot` window takes focus briefly.
 
-## Difficulty by solution length, and starter deals
+## How deals are picked for each level
 
 Modelled on how a commercial solitaire app (studied from its Android package, no code or data copied)
 grades its "solvable" deals: every deal there is pre-solved, stored with its winning line, and filed
 under a level by how many moves that line takes (longer = harder), plus a few "super easy" deals for each
 player's first 5 games of a kind. Here the same ideas run live:
 
-- **Move bands:** a free-play deal is accepted only if the solver's winning line length falls in the
-  level's band (`klondike::move_band(level, draw)`, `pyramid::move_band`, `tripeaks::move_band`).
-  Klondike Draw 1: Easy ≤124, Medium 120–133, Hard ≥128; Draw 3: ≤112, 108–122, ≥117. Pyramid: ≤48,
-  46–54, ≥44. TriPeaks: ≤48, 47–50, ≥50. Bands are roughly the shortest / middle / longest thirds measured
+- **Move bands:** the solver's winning line must be long enough (`klondike::hard_band`, `HARD_MIN_MOVES`).
+  Hard only. Klondike Draw 1 ≥128, Draw 3 ≥117; Pyramid ≥44; TriPeaks ≥50. Roughly the longest third measured
   on this solver (`examples/solution_lengths.rs`); they sit on top of the existing level rules and checks.
-- **Starter deals:** a player's first `SUPER_EASY_GAMES` (5) games of each kind get a relaxed deal
-  (`Game::new_starter`: Easy rules, the casual-player check from daily play, Klondike keeps the player's
-  draw count and scoring).
+- **Easy and Medium: obvious moves win.** `forgiving` in each game deals the hand to 100 casual players
+  (`cards.rs` `CASUAL_PLAYERS`) who take any obvious move at random and draw only when there is none. Easy
+  lets none of them lose (TriPeaks: 5; Klondike Vegas: 8), Medium at most 8. Dailies and events use the same
+  check. Up to 8,000 seeds are tried. Medium stays harder through its rules: no Ace showing, 3 passes, no
+  wrap-around. Test: `tests/obvious_moves_win.rs`; measured with `examples/easy_bench.rs`.
 - Still every deal proven winnable (`examples/winnable_bench.rs`: 1260/1260, worst ≈0.34 s).
 
 ## Logo

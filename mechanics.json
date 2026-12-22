@@ -453,14 +453,14 @@
   {
    "name": "difficulty move bands",
    "group": "deals",
-   "value": "Klondike D1 Easy<=124, Med 120-133, Hard>=128; D3 <=112, 108-122, >=117; Pyramid <=48, 46-54, >=44; TriPeaks <=48, 47-50, >=50 solution moves",
-   "source": "crates/tstrio-core/src/*.rs move_band()"
+   "value": "Hard only: Klondike D1 >=128, D3 >=117; Pyramid >=44; TriPeaks >=50 solution moves",
+   "source": "crates/tstrio-core/src/*.rs hard_band() / HARD_MIN_MOVES"
   },
   {
-   "name": "starter deals",
+   "name": "obvious moves win",
    "group": "deals",
-   "value": "first 5 games of each kind are relaxed casual-winnable deals",
-   "source": "src/app.rs SUPER_EASY_GAMES, lib.rs Game::new_starter"
+   "value": "Easy, Medium, dailies and events: of 100 random casual players at most 0 lose on Easy (TriPeaks 5, Klondike Vegas 8), 8 on Medium",
+   "source": "crates/tstrio-core/src/*.rs forgiving()"
   },
   {
    "name": "skill achievement: pyramid stock run",

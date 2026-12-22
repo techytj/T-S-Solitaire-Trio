@@ -8,6 +8,7 @@ mod app;
 mod art;
 mod celebrate;
 mod guide;
+mod help;
 mod intro;
 mod layout;
 mod lobby;
@@ -173,13 +174,7 @@ async fn run() {
     prevent_quit();
     let mut bench = bench_secs.map(perf::Bench::new);
     let mut bench_part = usize::MAX;
-    let mut meter = perf::FpsMeter::new();
     loop {
-        meter.tick(get_frame_time());
-        if perf::toggle_pressed() {
-            app.prog.settings.show_fps = !app.prog.settings.show_fps;
-            app.persist();
-        }
         if let Some(b) = bench.as_mut() {
             b.begin();
             // a quarter each: the home screen, Klondike, Pyramid, TriPeaks
@@ -199,9 +194,6 @@ async fn run() {
             app.quit = true;
         }
         app.frame().await;
-        if app.prog.settings.show_fps {
-            app.draw_fps(&meter.label());
-        }
         if let Some(b) = bench.as_mut() {
             if b.end() {
                 break;

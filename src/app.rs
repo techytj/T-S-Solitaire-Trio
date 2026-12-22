@@ -18,8 +18,6 @@ use std::sync::mpsc::Receiver;
 
 /// Win celebration timing (seconds): cards fly into the pattern one after another,
 /// hold it, then sweep off the screen.
-/// Games of each kind, at the start, dealt as relaxed (casual-player) deals.
-pub const SUPER_EASY_GAMES: u32 = 5;
 pub const CELEBRATE_FORM: f64 = 52.0 * 0.018 + 0.9;
 pub const CELEBRATE_HOLD: f64 = 0.6;
 pub const CELEBRATE_EXIT_SPREAD: f64 = 0.55;
@@ -98,7 +96,9 @@ pub struct Play {
     pub finished: bool,
     pub won: bool,
     pub elapsed_base: f64,
-    run_from: Option<f64>,
+    pub run_from: Option<f64>,
+    /// the clock was stopped by "How to play"
+    pub help_paused: bool,
     pub obj: Option<Objective>,
     /// the deal as it was first dealt, for Restart
     pub initial: Game,
@@ -147,6 +147,7 @@ impl Play {
             won: false,
             elapsed_base: 0.0,
             run_from: None,
+            help_paused: false,
             obj: None,
             initial,
             round: 1,
@@ -228,7 +229,10 @@ pub struct WinInfo {
 }
 
 pub enum Modal {
-    Settings { confirm_reset: bool },
+    /// how to play: `pos` slides after `page`; `first` when offered before a first game
+    Help { kind: GameKind, page: usize, pos: f32, first: bool },
+    /// the group shown (see `screens::SETTINGS`)
+    Settings { tab: usize, confirm_reset: bool },
     Stats,
     Achievements { tab: usize },
     Calendar { y: i32, m: u32, sel: Date },
@@ -615,6 +619,10 @@ impl App {
     }
 
     pub fn open_modal(&mut self, m: Modal) {
+        if let Modal::Help { kind, .. } = &m {
+            // read once: no need to offer it before the first game
+            self.prog.settings.help_seen.insert(*kind);
+        }
         self.modal = Some(m);
         self.modal_scroll = 0.0;
         self.draft = None;
@@ -750,19 +758,13 @@ impl App {
         }
         // each board of a multi-board challenge gets its own fixed deal
         let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed.wrapping_add((round.max(1) - 1) * 7_919));
-        // a player's first few games of each kind get a relaxed deal, so
-        // newcomers start with wins (daily deals are always relaxed)
         let winnable = obj.is_some();
-        // (only on Easy, so a harder choice is never swapped for an easier deal)
-        let starter = !winnable && difficulty == Difficulty::Easy && self.prog.stats(kind).played < SUPER_EASY_GAMES;
         let kopts = self.k_options();
         let target = obj.as_ref().map(|o| o.target);
         // the solvers recurse deeply, so deal on a thread with a roomy stack
         let spawned = crate::web::job(move || {
             let mut g = if let Some(t) = target {
                 Game::new_for_goal(kind, seed, difficulty, &t)
-            } else if starter {
-                Game::new_starter(kind, seed, kopts)
             } else {
                 Game::new_with(kind, seed, difficulty, kopts)
             };
@@ -914,6 +916,7 @@ impl App {
             self.prog.settings.k_solver = false;
             self.deal_animation();
             self.sfx(Sfx::Deal);
+            self.offer_help();
         } else {
             self.instant = true;
             self.dirty = true;
@@ -1608,6 +1611,18 @@ impl App {
         p.guide.undone(p.history.len(), mv);
         // step the rising tone back with the move
         p.sound_run = p.sound_run.saturating_sub(1);
+        self.back_in_time(Sfx::Undo);
+        self.persist();
+    }
+
+    /// Takes back every move at once, in any mode.
+    pub fn undo_all(&mut self) {
+        let Some(p) = self.play.as_mut() else { return };
+        if !p.can_undo_all() {
+            self.sfx(Sfx::Invalid);
+            return;
+        }
+        p.undo_all();
         self.back_in_time(Sfx::Undo);
         self.persist();
     }

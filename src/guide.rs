@@ -257,6 +257,30 @@ impl Play {
         Some(r.back)
     }
 
+    pub fn can_undo_all(&self) -> bool {
+        !self.finished && !self.auto && (!self.history.is_empty() || self.gap)
+    }
+
+    /// Takes back every move, to the deal itself. The clock keeps going, and it
+    /// is still the same game (Restart starts a new one).
+    pub fn undo_all(&mut self) {
+        while let Some(g) = self.history.pop() {
+            self.game = g;
+            let mv = self.moves.pop();
+            self.guide.undone(self.history.len(), mv);
+        }
+        if self.gap {
+            // an old save without its first moves: the deal was kept
+            self.game = self.initial.clone();
+            self.gap = false;
+            self.guide.known = None;
+            self.guide.outlook = None;
+            self.guide.checked = false;
+        }
+        self.game.set_used_undo();
+        self.sound_run = 0;
+    }
+
     /// Every position from the deal to now.
     fn positions(&self) -> Vec<Game> {
         let mut v = Vec::with_capacity(self.history.len() + 2);
@@ -572,6 +596,34 @@ mod tests {
                 }
             }
             assert!(rescued >= 3, "{kind:?}: only {rescued}");
+        }
+    }
+
+    /// Undo all goes back to the deal in every game, and the Solver can go on from there.
+    #[test]
+    fn undo_all_goes_back_to_the_deal() {
+        for kind in GameKind::ALL {
+            for gap in [false, true] {
+                let (first, _) = Game::new(kind, 7, Difficulty::Easy);
+                let mut p = Play::new(first.clone(), first.clone());
+                assert!(!p.can_undo_all());
+                for _ in 0..12 {
+                    let Some(m) = p.game.hint() else { break };
+                    play(&mut p, m);
+                }
+                if gap {
+                    p.history.drain(..3);
+                    p.moves.drain(..3);
+                    p.gap = true;
+                }
+                assert!(p.can_undo_all());
+                p.undo_all();
+                assert!(tstrio_core::record::same(&p.game, &first), "{kind:?}");
+                assert!(p.history.is_empty() && p.moves.is_empty() && !p.gap && !p.can_undo_all());
+                assert!(p.game.used_undo());
+                plan(&mut p);
+                finish_along(&mut p);
+            }
         }
     }
 

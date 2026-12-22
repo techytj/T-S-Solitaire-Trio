@@ -192,6 +192,24 @@ pub fn find_deal<S>(base: u32, attempts: u32, make: impl Fn(u32) -> S, winnable:
     (make(base), base, false)
 }
 
+/// Easy and Medium, in every game, must be winnable just by taking the obvious
+/// moves. A deal is tried by this many casual players, who take whatever move
+/// is showing, in any order, and never plan ahead.
+pub const CASUAL_PLAYERS: usize = 100;
+/// Seeds tried for such a deal (the rarest, Medium under Vegas, are about 1 in 400;
+/// most of the others fail within a player or two, so this is quick).
+pub const FORGIVING_TRIES: u32 = 8_000;
+
+/// True when no more than `losses` of the casual players lose.
+pub fn forgiving(players: impl Iterator<Item = bool>, losses: usize) -> bool {
+    players.take(CASUAL_PLAYERS).filter(|&won| !won).nth(losses).is_none()
+}
+
+/// The share of these casual players who win.
+pub fn win_share(players: impl Iterator<Item = bool>, n: u32) -> f64 {
+    players.take(n as usize).filter(|&won| won).count() as f64 / n.max(1) as f64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

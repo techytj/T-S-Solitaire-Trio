@@ -1,7 +1,7 @@
 //! Daily challenges and event stages are meant to be fun: every one deals on
 //! Easy rules, a casual player (no planning ahead) wins the deal while also
-//! meeting the goal's score, streak and peak counts, and in Pyramid and
-//! TriPeaks most random casual players win as well.
+//! meeting the goal's score, streak and peak counts, and
+//! nearly every random casual player wins as well.
 use tstrio_core::season::{challenges_for, event_for, Objective};
 use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game};
 
@@ -24,6 +24,7 @@ fn every_daily_deal_is_relaxed() {
                 // replay the casual player's game and read off what it reached
                 let (score, streak, peaks) = match &g {
                     Game::Klondike(s) => {
+                        assert!(klondike::forgiving(s), "{what}: not forgiving");
                         let line = klondike::casual_line(s).unwrap_or_else(|| panic!("{what}: casual player loses"));
                         let mut s = s.clone();
                         line.iter().for_each(|m| { klondike::apply(&mut s, m); });
@@ -31,7 +32,7 @@ fn every_daily_deal_is_relaxed() {
                         (s.score, 0, 0)
                     }
                     Game::Pyramid(s) => {
-                        assert!(pyramid::relaxed(s), "{what}: not relaxed");
+                        assert!(pyramid::forgiving(s), "{what}: not relaxed");
                         let line = pyramid::casual_line(s).unwrap();
                         let mut s = s.clone();
                         line.iter().for_each(|m| { pyramid::apply(&mut s, m); });

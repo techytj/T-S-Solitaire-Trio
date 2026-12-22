@@ -1,54 +1,7 @@
-//! Frame-rate tools, the same ones Horizon Breaker uses:
-//!   * `FpsMeter`: the on-screen counter (frames per second and the slowest frame in
-//!     the last half second), switched on in the settings or with Ctrl+Shift+F
-//!     (Cmd+Shift+F on a Mac).
-//!   * `Bench`: `--bench [seconds]` plays with vsync off and prints how long frames
-//!     really take, so slow spots show up as numbers rather than as a feeling.
+//! Speed test: `--bench [seconds]` plays with vsync off and prints how long frames
+//! really take, so slow spots show up as numbers rather than as a feeling.
 
 use std::time::Instant;
-
-pub struct FpsMeter {
-    acc: f32,
-    frames: u32,
-    worst: f32,
-    pub fps: f32,
-    pub worst_ms: f32,
-}
-
-impl FpsMeter {
-    pub fn new() -> Self {
-        FpsMeter { acc: 0.0, frames: 0, worst: 0.0, fps: 0.0, worst_ms: 0.0 }
-    }
-
-    pub fn tick(&mut self, dt: f32) {
-        self.acc += dt;
-        self.frames += 1;
-        self.worst = self.worst.max(dt);
-        if self.acc >= 0.5 {
-            self.fps = self.frames as f32 / self.acc;
-            self.worst_ms = self.worst * 1000.0;
-            self.acc = 0.0;
-            self.frames = 0;
-            self.worst = 0.0;
-        }
-    }
-
-    pub fn label(&self) -> String {
-        format!("{:.0} FPS  ·  worst {:.1} ms", self.fps, self.worst_ms)
-    }
-}
-
-/// Is the FPS counter's shortcut (Ctrl+Shift+F, Cmd+Shift+F on a Mac) pressed?
-pub fn toggle_pressed() -> bool {
-    use macroquad::prelude::*;
-    let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-    let ctrl = if cfg!(target_os = "macos") {
-        is_key_down(KeyCode::LeftSuper) || is_key_down(KeyCode::RightSuper)
-    } else {
-        is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl)
-    };
-    shift && ctrl && is_key_pressed(KeyCode::F)
-}
 
 /// `--bench [seconds]` on the command line (default 20 s).
 pub fn bench_secs() -> Option<f32> {

@@ -12,8 +12,8 @@ pub const HARD_MIN_NODES: u32 = 300;
 
 pub fn level_detail(d: Difficulty) -> &'static str {
     match d {
-        Difficulty::Easy => "King ↔ Ace wraps · winnable deals",
-        Difficulty::Medium => "No wrap-around · winnable deals",
+        Difficulty::Easy => "King ↔ Ace wraps · obvious moves work",
+        Difficulty::Medium => "No wrap-around · obvious moves work",
         Difficulty::Hard => "No wrap-around · winnable, tougher deals",
         Difficulty::Expert => "No wrap-around · winnable, a long hunt",
         Difficulty::Master => "No wrap-around · very few ways through",
@@ -107,19 +107,16 @@ pub fn deal(seed: u32, difficulty: Difficulty) -> State {
     }
 }
 
-/// Difficulty by solution length (see `klondike::move_band`), per level's rules.
-pub fn move_band(difficulty: Difficulty) -> std::ops::RangeInclusive<usize> {
-    match difficulty {
-        Difficulty::Easy => 0..=48,
-        Difficulty::Medium => 47..=50,
-        Difficulty::Hard => 50..=usize::MAX,
-        _ => 0..=usize::MAX,
-    }
-}
+/// Hard deals need at least this many moves (`solve`'s line).
+const HARD_MIN_MOVES: usize = 50;
 
 pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
     if difficulty == Difficulty::Random {
         return (deal(seed, difficulty), true);
+    }
+    if matches!(difficulty, Difficulty::Easy | Difficulty::Medium) {
+        let (st, _, ok) = find_deal(seed, FORGIVING_TRIES, |s| deal(s, difficulty), Some(&forgiving));
+        return (st, ok);
     }
     if let Some((min, budget)) = difficulty.tough() {
         let check = |st: &State| solve(st, min).is_none() && solve(st, budget).is_some();
@@ -128,10 +125,10 @@ pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
     }
     // every level is proven winnable; Hard also skips deals the solver cracks at once
     let check = |st: &State| {
-        if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
+        if solve(st, HARD_MIN_NODES).is_some() {
             return false;
         }
-        solve(st, 40_000).is_some_and(|line| move_band(difficulty).contains(&line.len()))
+        solve(st, 40_000).is_some_and(|line| line.len() >= HARD_MIN_MOVES)
     };
     let (st, _, ok) = find_deal(seed, 40, |s| deal(s, difficulty), Some(&check));
     (st, ok)
@@ -233,16 +230,15 @@ pub fn casual_win(st: &State) -> bool {
     casual_line(st).is_some()
 }
 
-/// Share of random casual players (any fitting card at random, else draw)
-/// who clear the board. Seeded from the deal, so it is the same every time.
-pub fn random_win_share(st: &State, players: u32) -> f64 {
+/// Casual players trying this deal, one after another (any fitting card at random, else draw)
+/// and whether each clears the board. Seeded from the deal, so it is the same every time.
+fn casual_players(st: &State) -> impl Iterator<Item = bool> + '_ {
     let mut r = crate::cards::Mulberry32::new(st.seed ^ 0x9e37_79b9);
-    let mut wins = 0;
-    for _ in 0..players {
+    std::iter::repeat_with(move || {
         let mut s = st.clone();
         for _ in 0..300 {
             if is_won(&s) {
-                break;
+                return true;
             }
             let ps = playable(&s);
             let m = if !ps.is_empty() {
@@ -250,31 +246,38 @@ pub fn random_win_share(st: &State, players: u32) -> f64 {
             } else if !s.stock.is_empty() {
                 Move::Draw
             } else {
-                break;
+                return false;
             };
             apply(&mut s, &m);
         }
-        wins += is_won(&s) as u32;
-    }
-    wins as f64 / players.max(1) as f64
+        is_won(&s)
+    })
+}
+
+/// The share of casual players who win this deal.
+pub fn random_win_share(st: &State, players: u32) -> f64 {
+    crate::cards::win_share(casual_players(st), players)
 }
 
 /// Longest streak any daily TriPeaks goal asks for.
 pub const RELAXED_STREAK: u32 = 6;
 
 /// A relaxed deal for daily play: the casual line wins with a streak of at
-/// least `RELAXED_STREAK` along the way, and most random casual players win too.
+/// least `RELAXED_STREAK` along the way, and it is `forgiving`.
 pub fn relaxed(st: &State) -> bool {
     let Some(line) = casual_line(st) else { return false };
     let mut s = st.clone();
     for m in &line {
         apply(&mut s, m);
     }
-    s.best_streak >= RELAXED_STREAK && random_win_share(st, RELAXED_PLAYERS) >= RELAXED_SHARE
+    s.best_streak >= RELAXED_STREAK && forgiving(st)
 }
-/// Random players tried, and the share that must win, for `relaxed`.
-pub const RELAXED_PLAYERS: u32 = 40;
-pub const RELAXED_SHARE: f64 = 0.5;
+/// An Easy, Medium or daily deal: taking the obvious moves wins, in whatever
+/// order they are taken. (A win proves the deal winnable.)
+pub fn forgiving(st: &State) -> bool {
+    let losses = if st.difficulty == Difficulty::Easy { 5 } else { 8 };
+    casual_win(st) && crate::cards::forgiving(casual_players(st), losses)
+}
 
 pub fn solve(state: &State, budget: u32) -> Option<Vec<Move>> {
     struct Ctx {

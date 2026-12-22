@@ -41,6 +41,7 @@ impl App {
             return;
         }
         self.poll_pending();
+        self.help_clock();
         self.run_solver();
         self.run_events();
         self.keys();
@@ -109,11 +110,20 @@ impl App {
             }
             return;
         }
+        if is_key_pressed(KeyCode::F1) && self.modal.is_none() && self.pending.is_none() && self.intro.is_none() {
+            let k = self.play.as_ref().filter(|_| !self.home).map_or(GameKind::ALL[self.lobby_sel], |p| p.kind());
+            self.open_help(k, false);
+            return;
+        }
         if self.modal.is_some() || self.pending.is_some() || self.home || self.play.is_none() {
             return;
         }
         if ctrl && is_key_pressed(KeyCode::Z) {
-            self.undo();
+            if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
+                self.undo_all();
+            } else {
+                self.undo();
+            }
         } else if is_key_pressed(KeyCode::H) {
             self.hint();
         } else if is_key_pressed(KeyCode::A) {
@@ -773,7 +783,7 @@ impl App {
                         let kind = match scene.as_str() {
                             "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -784,15 +794,26 @@ impl App {
                             _ => None,
                         };
                         if let Some(k) = kind {
-                            self.new_game(k, Difficulty::Easy, None);
+                            // (an Easy deal can hardly be lost, so the lost positions need a Hard one)
+                            let d = if scene.contains("rescue") { Difficulty::Hard } else { Difficulty::Easy };
+                            self.new_game(k, d, None);
                         } else {
                             match scene.as_str() {
                                 "today" => self.scroll = 1.0e6,
                                 "intro" => self.intro = Some(crate::intro::Intro::new(now, true)),
-                                "settings" => self.open_modal(Modal::Settings { confirm_reset: false }),
+                                "settings" => self.open_modal(Modal::Settings { tab: 0, confirm_reset: false }),
+                                // help-<game 0-2>-<page 0-3>
+                                x if x.starts_with("help-") => {
+                                    let n: Vec<usize> = x[5..].split('-').filter_map(|v| v.parse().ok()).collect();
+                                    if std::env::var("TSTRIO_DRAW").is_ok() {
+                                        self.prog.settings.k_draw = 3;
+                                        self.prog.settings.k_scoring = klondike::Scoring::Vegas;
+                                    }
+                                    self.open_modal(Modal::Help { kind: GameKind::ALL[n[0]], page: n[1], pos: n[1] as f32, first: n[1] == 0 });
+                                }
+                                "settings-sound" => self.open_modal(Modal::Settings { tab: 1, confirm_reset: false }),
                                 "settings-updates" => {
-                                    self.open_modal(Modal::Settings { confirm_reset: false });
-                                    self.modal_scroll = 1.0e6;
+                                    self.open_modal(Modal::Settings { tab: 3, confirm_reset: false });
                                     // TSTRIO_UPDATE_PREVIEW=found|downloading|failed: the section in that state
                                     use crate::update::Phase;
                                     let v = "2.5.0".to_string();
@@ -803,10 +824,7 @@ impl App {
                                         _ => {}
                                     }
                                 }
-                                "settings-klondike" => {
-                                    self.open_modal(Modal::Settings { confirm_reset: false });
-                                    self.modal_scroll = 300.0;
-                                }
+                                "settings-klondike" => self.open_modal(Modal::Settings { tab: 2, confirm_reset: false }),
                                 "menu" => self.open_modal(Modal::Menu { in_game: false }),
                                 "home2" | "home3" => {
                                     self.lobby_sel = if scene == "home2" { 1 } else { 2 };
@@ -935,7 +953,7 @@ impl App {
                                 "klondike-options" => self.prog.settings.k_solver = true,
                                 "stuck" => self.open_modal(Modal::Stuck),
                                 // blunder into a dead end, then let the Solver ask to go back
-                                "rescue" => {
+                                "rescue" | "stuck-rescue" => {
                                     for _ in 0..400 {
                                         let p = self.play.as_ref().unwrap();
                                         if p.game.is_stuck() || p.game.is_won() {
@@ -947,7 +965,11 @@ impl App {
                                             break;
                                         }
                                     }
-                                    self.prog.settings.k_solver = true;
+                                    if scene == "rescue" {
+                                        self.prog.settings.k_solver = true;
+                                    } else {
+                                        self.open_modal(Modal::Stuck);
+                                    }
                                 }
                                 _ => {}
                             }

@@ -13,8 +13,8 @@ pub fn fit_level(d: Difficulty, draw: u8) -> Difficulty {
 /// Free-play levels (cards per draw and scoring come from the Klondike options).
 pub fn level_detail(d: Difficulty) -> &'static str {
     match d {
-        Difficulty::Easy => "Winnable deals",
-        Difficulty::Medium => "Winnable deals · no Aces showing at the start",
+        Difficulty::Easy => "Winnable deals · obvious moves work",
+        Difficulty::Medium => "Obvious moves work · no Aces showing at the start",
         Difficulty::Hard => "Winnable deals · tougher to crack",
         Difficulty::Expert => "Winnable · a long hunt for the way through",
         Difficulty::Master => "Winnable · only a few lines lead home",
@@ -156,25 +156,16 @@ pub fn deal_with(seed: u32, difficulty: Difficulty, o: Options) -> State {
 /// Solver positions a Hard deal must survive: one the solver cracks this fast is too easy.
 pub const HARD_MIN_NODES: u32 = 1_500;
 
-/// A free-play deal with the player's options. Every level is proven winnable
-/// first, under the player's own rules (cards per draw, and the Vegas pass limit).
-/// Medium also has no Ace showing; Hard is a deal the solver can't crack quickly.
-/// Difficulty by solution length: a level's deals must be won in a number of
-/// moves inside its band (longer winning lines are harder to find). Bands
-/// were measured on this solver: about the shortest, middle and longest
-/// thirds of winnable deals, per cards-per-draw.
-pub fn move_band(difficulty: Difficulty, draw: u8) -> std::ops::RangeInclusive<usize> {
-    match (draw, difficulty) {
-        (1, Difficulty::Easy) => 0..=124,
-        (1, Difficulty::Medium) => 120..=133,
-        (1, Difficulty::Hard) => 128..=usize::MAX,
-        (_, Difficulty::Easy) => 0..=112,
-        (_, Difficulty::Medium) => 108..=122,
-        (_, Difficulty::Hard) => 117..=usize::MAX,
-        _ => 0..=usize::MAX,
-    }
+/// Hard deals need a long winning line (roughly the longest third, measured
+/// on this solver), per cards-per-draw.
+fn hard_band(draw: u8) -> std::ops::RangeFrom<usize> {
+    if draw == 1 { 128.. } else { 117.. }
 }
 
+/// A free-play deal with the player's options. Every level is proven winnable
+/// first, under the player's own rules (cards per draw, and the Vegas pass limit).
+/// Easy and Medium are `forgiving`, and Medium has no Ace showing; Hard is a
+/// deal the solver can't crack quickly.
 pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, bool) {
     let difficulty = fit_level(difficulty, o.draw);
     if difficulty == Difficulty::Random {
@@ -186,16 +177,19 @@ pub fn new_game_with(seed: u32, difficulty: Difficulty, o: Options) -> (State, b
         let (st, _, ok) = find_deal(seed, 30, |s| deal_with(s, difficulty, o), Some(&check));
         return (st, ok);
     }
+    // Medium: no Ace is face up on the opening tableau
+    let ace_showing = |st: &State| st.tableau.iter().any(|p| p.last().is_some_and(|&c| rank(c) == 1));
+    if matches!(difficulty, Difficulty::Easy | Difficulty::Medium) {
+        let check = |st: &State| !(difficulty == Difficulty::Medium && ace_showing(st)) && forgiving(st);
+        let (st, _, ok) = find_deal(seed, FORGIVING_TRIES, |s| deal_with(s, difficulty, o), Some(&check));
+        return (st, ok);
+    }
     let check = |st: &State| {
-        // Medium: no Ace is face up on the opening tableau
-        if difficulty == Difficulty::Medium && st.tableau.iter().any(|p| p.last().is_some_and(|&c| rank(c) == 1)) {
-            return false;
-        }
-        if difficulty == Difficulty::Hard && solve(st, HARD_MIN_NODES).is_some() {
+        if solve(st, HARD_MIN_NODES).is_some() {
             return false;
         }
         // the bands were measured with unlimited passes; Vegas lines are shorter, so any winning line counts
-        let band = if o.scoring.is_vegas() { 0..=usize::MAX } else { move_band(difficulty, o.draw) };
+        let band = if o.scoring.is_vegas() { 0.. } else { hard_band(o.draw) };
         solve(st, 30_000).is_some_and(|line| band.contains(&line.len()))
     };
     let (st, _, ok) = find_deal(seed, 30, |s| deal_with(s, difficulty, o), Some(&check));
@@ -491,8 +485,7 @@ pub fn hint(st: &State) -> Option<Move> {
 }
 
 /// A casual player wins this deal just by taking the Hint's move each time,
-/// with no planning ahead. Daily challenge deals must pass this, so they are
-/// relaxed rather than hard. (A win here also proves the deal winnable.)
+/// with no planning ahead. Part of `forgiving`. (A win here also proves the deal winnable.)
 pub fn casual_line(st: &State) -> Option<Vec<Move>> {
     let mut s = st.clone();
     let mut line = vec![];
@@ -519,6 +512,48 @@ pub fn casual_line(st: &State) -> Option<Vec<Move>> {
 
 pub fn casual_win(st: &State) -> bool {
     casual_line(st).is_some()
+}
+
+/// Casual players trying this deal, one after another, and whether each wins.
+/// They take any obvious move at random (a card home, a card turned over, a
+/// waste card placed) and draw only when there is none. Nobody plans ahead or
+/// takes a move back.
+fn casual_players(st: &State) -> impl Iterator<Item = bool> + '_ {
+    let mut r = crate::cards::Mulberry32::new(st.seed ^ 0x9e37_79b9);
+    std::iter::repeat_with(move || {
+        let mut s = st.clone();
+        let mut idle = 0;
+        for _ in 0..600 {
+            if is_won(&s) {
+                return true;
+            }
+            let ms = candidate_moves(&s, false);
+            let m = if !ms.is_empty() {
+                idle = 0;
+                ms[(r.next_f64() * ms.len() as f64) as usize % ms.len()]
+            } else if is_legal(&s, &Move::Draw) && idle <= s.stock.len() + s.waste.len() + 2 {
+                idle += 1;
+                Move::Draw
+            } else {
+                return false;
+            };
+            apply(&mut s, &m);
+        }
+        is_won(&s)
+    })
+}
+
+/// The share of casual players who win this deal.
+pub fn random_win_share(st: &State, players: u32) -> f64 {
+    crate::cards::win_share(casual_players(st), players)
+}
+
+/// An Easy, Medium or daily deal: taking the obvious moves wins, in whatever
+/// order they are taken, so nobody has to pass one up to get home. (A win
+/// proves the deal winnable.)
+pub fn forgiving(st: &State) -> bool {
+    let losses = if st.difficulty == Difficulty::Easy && !st.scoring.is_vegas() { 0 } else { 8 };
+    casual_win(st) && crate::cards::forgiving(casual_players(st), losses)
 }
 
 fn key_of(st: &State, k: &mut Vec<u8>) {

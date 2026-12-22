@@ -250,6 +250,11 @@ impl App {
         }
         let mut y = r.y + 16.0;
         self.ui.text_c(k.name(), cx, y, 32.0, Weight::Semi, TEXT);
+        // how to play, beside the name
+        let hx = cx + self.ui.measure(k.name(), 32.0, Weight::Semi) / 2.0 + 8.0;
+        if self.ui.button(Rect::new(hx, y - 2.0, 42.0, 42.0), "", Some(Icon::Help), Style::Ghost) {
+            *act = Some(Act::Open(Modal::Help { kind: k, page: 0, pos: 0.0, first: false }));
+        }
         y += 40.0;
         let s = self.prog.stats(k).clone();
         let line = if s.won == 0 {
@@ -573,7 +578,7 @@ impl App {
         let mut y = r.y + if small { 6.0 } else { 14.0 };
         let label = !small;
         let mut v = self.nav_items();
-        v.push((Icon::Gear, "Settings", Some(Act::Open(Modal::Settings { confirm_reset: false }))));
+        v.push((Icon::Gear, "Settings", Some(Act::Open(Modal::Settings { tab: 0, confirm_reset: false }))));
         for (icon, name, a) in v {
             if self.nav_item(Rect::new(r.x, y, r.w, ih), icon, name, a.is_none(), label) && a.is_some() {
                 *act = a;
@@ -609,6 +614,10 @@ impl App {
         let sound = self.prog.settings.sound;
         let mut v: Vec<(Icon, String, Option<usize>, Act)> = vec![];
         if in_game {
+            v.push((Icon::Recycle, "Restart".into(), None, Act::Restart));
+            if let Some(kind) = self.play.as_ref().map(|p| p.kind()) {
+                v.push((Icon::Help, "How to play".into(), None, Act::Open(Modal::Help { kind, page: 0, pos: 0.0, first: false })));
+            }
             v.push((Icon::Grid, "Home".into(), None, Act::Home));
             v.push((Icon::Calendar, "Daily".into(), None, self.open_calendar()));
             v.push((Icon::Trophy, "Victories".into(), None, Act::Open(Modal::Achievements { tab: 0 })));
@@ -618,7 +627,7 @@ impl App {
         }
         v.push((Icon::Chart, "Statistics".into(), None, Act::Open(Modal::Stats)));
         v.push((Icon::Player, self.player_name(), None, Act::Players));
-        v.push((Icon::Gear, "Settings".into(), None, Act::Open(Modal::Settings { confirm_reset: false })));
+        v.push((Icon::Gear, "Settings".into(), None, Act::Open(Modal::Settings { tab: 0, confirm_reset: false })));
         v.push((if sound { Icon::Sound } else { Icon::Mute }, if sound { "Sound on" } else { "Sound off" }.into(), None, Act::ToggleSound));
         if crate::web::can_install() {
             v.push((Icon::Download, "Install".into(), None, Act::Install));
@@ -630,7 +639,9 @@ impl App {
         let cols = if low { 6 } else { 3 };
         let pw = (sw - 20.0).min(if low { 720.0 } else { 460.0 });
         let rows = v.len().div_ceil(cols);
-        let (head, th, gap) = (58.0, if low { 82.0 } else { 92.0 }, 10.0);
+        let (head, gap) = (58.0, 10.0);
+        // (a little lower where the rows would not fit)
+        let th = (if low { 82.0f32 } else { 92.0 }).min((sh - 20.0 - head - 34.0) / rows as f32 - gap);
         let ph = head + rows as f32 * (th + gap) + 34.0;
         let p = Rect::new((sw - pw) / 2.0, sh - (ph + 10.0) * e, pw, ph);
         self.ui.shadow(p.x, p.y, p.w, p.h, 26.0, 0.6);
@@ -652,8 +663,10 @@ impl App {
             self.ui.rrect_line(q.x, q.y, q.w, q.h, 18.0, 1.0, if hov { rgba("#e8c877", 0.6) } else { Color::new(1.0, 1.0, 1.0, 0.09) });
             let c = q.center();
             self.ui.icon(icon, c.x - 14.0, q.y + th * 0.18, 28.0, game.map_or(GILT2, |i| rgba(ACCENT[i], 1.0)));
-            let name = self.fit(&name, cw - 10.0, 13.5);
-            self.ui.text_c(&name, c.x, q.y + th * 0.64, 13.5, Weight::Medium, TEXT);
+            // small phones: a slightly smaller name rather than a cut-off one
+            let fs = (13.5 * (cw - 8.0) / self.ui.measure(&name, 13.5, Weight::Medium)).clamp(11.5, 13.5);
+            let name = self.fit(&name, cw - 6.0, fs);
+            self.ui.text_c(&name, c.x, q.y + th * 0.64, fs, Weight::Medium, TEXT);
             if self.ui.click(q) {
                 act = Some(a);
             }
