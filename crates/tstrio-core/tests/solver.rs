@@ -239,6 +239,7 @@ fn auto_complete_is_offered_only_when_it_wins() {
                 let Game::Klondike(st) = &g else { unreachable!() };
                 if klondike::auto_wins(st) {
                     offered += 1;
+                    assert!(st.stock.is_empty() && klondike::can_auto_complete(st), "a card is still face down");
                     let mut s = st.clone();
                     while !klondike::is_won(&s) {
                         let m = klondike::auto_step(&s).expect("a next card");

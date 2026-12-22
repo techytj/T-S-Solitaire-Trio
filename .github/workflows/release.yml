@@ -71,8 +71,7 @@ jobs:
             setup: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/*.deb xvfb libgl1-mesa-dri
           - name: Fedora
             image: fedora:latest
-            # the signature is checked only when the package was signed (RPM_SIGNING_KEY set)
-            setup: rpm --import packaging/rpm/RPM-GPG-KEY-tstrio && if rpm -qpi pkg/*.rpm | grep -q '^Signature *:.*Key ID'; then rpm -K pkg/*.rpm; else echo "package is not signed"; fi && dnf install -y ./pkg/*.rpm xorg-x11-server-Xvfb mesa-dri-drivers
+            setup: bash packaging/rpm/ci-install.sh
           - name: Ubuntu 24.04 (AppImage)
             image: ubuntu:24.04
             # runs the AppImage itself, extracted (containers have no FUSE)
@@ -90,8 +89,11 @@ jobs:
           name: installers-linux
           path: pkg
       - name: Install the package
+        timeout-minutes: 12
         run: ${{ matrix.setup }}
       - name: Deal a game and play a move
+        if: env.SKIP_PLAY != '1'
+        timeout-minutes: 5
         run: |
           command -v tstrio
           tstrio --version

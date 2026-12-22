@@ -369,10 +369,11 @@ pub fn auto_step(st: &State) -> Option<Move> {
     None
 }
 
-/// Auto-complete would win from here. (Every card being face up isn't enough: with
+/// Auto-complete may be offered: every card is face up, the deck's included (it has
+/// been turned over to the last card), and it would win from here. (Face up alone isn't enough: with
 /// three cards a draw or a limit on passes, a needed card can stay out of reach.)
 pub fn auto_wins(st: &State) -> bool {
-    if !can_auto_complete(st) {
+    if !st.stock.is_empty() || !can_auto_complete(st) {
         return false;
     }
     let mut s = st.clone();

@@ -588,6 +588,9 @@ impl App {
         } else if crate::web::can_fullscreen() && r.h > 620.0 {
             foot.push((Icon::Expand, "Full screen", Act::Fullscreen));
         }
+        if !small && crate::web::can_install() && r.h > 660.0 {
+            foot.insert(0, (Icon::Download, "Install", Act::Install));
+        }
         let mut fy = r.bottom() - 8.0 - ih * foot.len() as f32;
         for (icon, name, a) in foot {
             if fy >= y - 1.0 && self.nav_item(Rect::new(r.x, fy, r.w, ih), icon, name, false, label) {
@@ -617,6 +620,9 @@ impl App {
         v.push((Icon::Player, self.player_name(), None, Act::Players));
         v.push((Icon::Gear, "Settings".into(), None, Act::Open(Modal::Settings { confirm_reset: false })));
         v.push((if sound { Icon::Sound } else { Icon::Mute }, if sound { "Sound on" } else { "Sound off" }.into(), None, Act::ToggleSound));
+        if crate::web::can_install() {
+            v.push((Icon::Download, "Install".into(), None, Act::Install));
+        }
         if crate::web::can_fullscreen() {
             v.push((Icon::Expand, if self.fullscreen { "Leave full screen" } else { "Full screen" }.into(), None, Act::Fullscreen));
         }

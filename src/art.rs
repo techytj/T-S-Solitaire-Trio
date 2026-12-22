@@ -399,6 +399,8 @@ pub enum Icon {
     Play,
     Close,
     Expand,
+    /// an arrow into a tray (install)
+    Download,
     Sound,
     Mute,
     Crown,
@@ -442,6 +444,7 @@ pub fn icon_svg(i: Icon, color: &str) -> String {
         Icon::Chart => r#"<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>"#,
         Icon::Play => r#"<path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/>"#,
         Icon::Close => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
+        Icon::Download => r#"<path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14"/>"#,
         Icon::Expand => r#"<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>"#,
         Icon::Sound => r#"<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>"#,
         Icon::Mute => r#"<path d="M4 9.5h3.5L12 5v14l-4.5-4.5H4z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>"#,

@@ -24,7 +24,7 @@ else
 fi
 cp "$(dirname "$MQ")/js/mq_js_bundle.js" "$OUT/"
 cp packaging/web/{index.html,tstrio.js,manifest.webmanifest} "$OUT/"
-sed "s/@VERSION@/$VERSION/" packaging/web/sw.js > "$OUT/sw.js"
+sed "s/@VERSION@/$VERSION/g" packaging/web/install.js > "$OUT/install.js"
 cp assets/icons/tstrio.svg "$OUT/icon.svg"
 cp assets/icons/512x512.png "$OUT/icon-512.png"
 if command -v rsvg-convert >/dev/null; then
@@ -45,5 +45,16 @@ for w in "$SFX_TMP"/*.wav; do
 done
 # card and table art, drawn now instead of on the player's tablet
 ART_DIR="$PWD/$OUT" cargo test --release --locked -p tstrio export_prebuilt -- --ignored --quiet >/dev/null
+# the offline copy: every file, under a name that changes with every build
+python3 - "$OUT" "$VERSION" <<'PY'
+import hashlib, json, pathlib, sys
+out, version = pathlib.Path(sys.argv[1]), sys.argv[2]
+files = sorted(p for p in out.rglob("*") if p.is_file() and p.name != "sw.js")
+h = hashlib.sha256()
+for p in files: h.update(p.read_bytes())
+sw = pathlib.Path("packaging/web/sw.js").read_text()
+names = ["./"] + [str(p.relative_to(out)) for p in files]
+(out / "sw.js").write_text(sw.replace("@VERSION@", version).replace("@BUILD@", h.hexdigest()[:10]).replace("@FILES@", json.dumps(names)))
+PY
 rm -f "$ZIP" && (cd "$OUT" && zip -qr "../../$ZIP" .)
 ls -l "$OUT" "$ZIP"

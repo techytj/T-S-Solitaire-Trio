@@ -17,6 +17,8 @@ miniquad_add_plugin({
     if (!document.exitFullscreen) document.exitFullscreen = () => {};
     const standalone = navigator.standalone || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches;
     importObject.env.tstrio_can_fullscreen = () => (canFull && !standalone ? 1 : 0);
+    importObject.env.tstrio_can_install = () => (window.tstrioInstall && tstrioInstall.can() ? 1 : 0);
+    importObject.env.tstrio_install = () => { if (window.tstrioInstall) tstrioInstall.install(); };
     importObject.env.tstrio_store_len = (kp, kl) => {
       const v = get(str(kp, kl));
       if (v === null) { pending = null; return -1; }

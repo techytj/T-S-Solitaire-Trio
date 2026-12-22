@@ -61,6 +61,26 @@ pub fn can_fullscreen() -> bool {
     }
 }
 
+/// Can this browser put the game on the device? (Never on the desktop build.)
+pub fn can_install() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        unsafe { ffi::tstrio_can_install() != 0 }
+    }
+}
+
+/// Opens the browser's installer, or the steps where a page can't do that.
+pub fn install() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        ffi::tstrio_install()
+    }
+}
+
 /// Extra randomness for new deals (the browser's crypto source on the web).
 pub fn entropy() -> u64 {
     #[cfg(not(target_arch = "wasm32"))]
@@ -80,6 +100,8 @@ mod ffi {
         pub fn tstrio_tz_offset(secs: f64) -> f64;
         pub fn tstrio_random() -> f64;
         pub fn tstrio_can_fullscreen() -> i32;
+        pub fn tstrio_can_install() -> i32;
+        pub fn tstrio_install();
         /// byte length of the stored value, or -1 if there is none
         pub fn tstrio_store_len(key: *const u8, key_len: u32) -> i32;
         pub fn tstrio_store_read(key: *const u8, key_len: u32, dst: *mut u8);

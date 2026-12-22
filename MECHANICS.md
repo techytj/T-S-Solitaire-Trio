@@ -28,7 +28,7 @@ Scoring (`klondike.rs:165-215`): waste→foundation +10, waste→tableau +5,
 tableau→foundation +10, foundation→tableau −15, turning a tableau card up +5,
 recycling the waste −100 (Draw 1) or −20 (Draw 3). Score never goes below 0.
 Win bonus (`app.rs:955`): `round(70000 / max(seconds, 30)) × 10`.
-Shows "No more moves" when play is dead (see options below). When every card is face up and the
+Shows "No more moves" when play is dead (see options below). When every card is face up (the deck turned over too) and the
 rest can play itself, the player is told once and an Auto-complete button appears (setting, on by
 default; key A). Nothing moves until it is pressed; then one card goes every 0.095 s (0.04 s with
 reduce motion).

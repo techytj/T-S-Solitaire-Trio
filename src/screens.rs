@@ -37,7 +37,8 @@ pub(crate) enum Act {
     Resume,
     Home,
     Open(Modal),
-    Close,
+    /// web: put the game on the device
+    Install,
     Undo,
     Hint,
     ToggleSolver,
@@ -89,7 +90,7 @@ impl App {
                 self.open_modal(Modal::Calendar { y: d.y, m: d.m, sel: d });
             }
             Act::Open(m) => self.open_modal(m),
-            Act::Close => self.close_modal(),
+            Act::Install => crate::web::install(),
             Act::Undo => self.undo(),
             Act::Hint => self.hint(),
             Act::ToggleSolver => self.toggle_solver(),
