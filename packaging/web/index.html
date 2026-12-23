@@ -106,6 +106,7 @@
       if (typeof wasm_exports === "undefined" || !wasm_exports) return;
       clearInterval(ready);
       setTimeout(() => { splash.classList.add("gone"); setTimeout(() => { splash.remove(); canvas.focus(); tstrioShown(); }, 700); }, 900);
+      setTimeout(() => work.open(), 300); // the helper that draws cards and finds deals
     }, 100);
   }
   // keep progress through Safari's storage clean-ups

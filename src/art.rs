@@ -168,7 +168,7 @@ pub fn face_svg(c: Card) -> String {
 }
 
 /// Which drawing of the card faces to use.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Face {
     Classic,
     /// bigger index for small windows and phones
@@ -538,8 +538,11 @@ fn draw_svg(svg: &str, w: u32, h: u32) -> Vec<u8> {
 }
 
 pub fn texture(svg: &str, w: u32, h: u32) -> Texture2D {
-    let px = rasterize(svg, w, h);
-    let t = Texture2D::from_rgba8(w.max(1) as u16, h.max(1) as u16, &px);
+    texture_of(&rasterize(svg, w, h), w, h)
+}
+
+pub fn texture_of(px: &[u8], w: u32, h: u32) -> Texture2D {
+    let t = Texture2D::from_rgba8(w.max(1) as u16, h.max(1) as u16, px);
     t.set_filter(FilterMode::Linear);
     t
 }
@@ -564,7 +567,44 @@ pub struct CardPixels {
     spots: Vec<Rect>,
 }
 
+impl CardPixels {
+    /// As plain bytes, for the trip out of the web worker (little-endian).
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let face = [Face::Classic, Face::Small, Face::Easy].iter().position(|f| *f == self.face).unwrap_or(0) as u32;
+        let mut out = Vec::with_capacity(self.sheet.2.len() + 1024);
+        for v in [self.px_w, face, self.sheet.0, self.sheet.1, self.spots.len() as u32, self.back_key.len() as u32] {
+            out.extend(v.to_le_bytes());
+        }
+        for r in &self.spots {
+            for v in [r.x, r.y, r.w, r.h] {
+                out.extend(v.to_le_bytes());
+            }
+        }
+        out.extend(self.back_key.as_bytes());
+        out.extend(&self.sheet.2);
+        out
+    }
+    pub fn from_bytes(mut b: Vec<u8>) -> Option<CardPixels> {
+        let n = |i: usize| b.get(i * 4..i * 4 + 4).map(|v| [v[0], v[1], v[2], v[3]]);
+        let u = |i: usize| n(i).map(u32::from_le_bytes);
+        let (px_w, face, w, h, count, key) = (u(0)?, u(1)?, u(2)?, u(3)?, u(4)? as usize, u(5)? as usize);
+        let f = |i: usize| n(i).map(f32::from_le_bytes);
+        let spots = (0..count.min(100)).map(|k| Some(Rect::new(f(6 + k * 4)?, f(7 + k * 4)?, f(8 + k * 4)?, f(9 + k * 4)?))).collect::<Option<Vec<_>>>()?;
+        let at = 24 + count * 16;
+        let back_key = String::from_utf8(b.get(at..at + key)?.to_vec()).ok()?;
+        if b.len() != at + key + (w as usize) * (h as usize) * 4 {
+            return None;
+        }
+        b.drain(..at + key);
+        Some(CardPixels { px_w, face: *[Face::Classic, Face::Small, Face::Easy].get(face as usize)?, back_key, sheet: (w, h, b), spots })
+    }
+}
+
 impl CardSet {
+    pub fn is(&self, px_w: u32, face: Face, back_key: &str) -> bool {
+        self.px_w == px_w && self.face == face && self.back_key == back_key
+    }
     pub fn build(px_w: u32, face: Face, back_key: &str) -> CardSet {
         CardSet::upload(CardSet::raster(px_w, face, back_key))
     }

@@ -137,7 +137,7 @@ impl Tier {
 
 /// Cards a Card Challenge asks the player to clear (Klondike: send to the
 /// foundations; Pyramid: remove; TriPeaks: take off the board). rank 0 = any card.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CardGoal {
     pub rank: u8,
     pub suit: Option<u8>,
@@ -147,7 +147,7 @@ pub struct CardGoal {
 /// What a challenge asks for. Every field that is set must be met. `time` and
 /// `max_moves` limit when the goal is reached ("in 5:00 or less", "in no more
 /// than 40 moves"); goals that don't need a win complete the moment they are met.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Target {
     pub win: bool,
     pub time: Option<u32>,

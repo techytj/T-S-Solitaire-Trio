@@ -10,7 +10,7 @@ line ranges for larger blocks (achievement list, challenge templates) come from 
 | Part | File | What it does |
 |---|---|---|
 | Rules engine (no I/O) | `crates/tstrio-core/src/` | `cards.rs` deck + seeded RNG, `klondike.rs` / `pyramid.rs` / `tripeaks.rs` rules + solvers, `progress.rs` stats/daily/achievements, `season.rs` XP, levels, challenges, events, badges, `lib.rs` the `Game`/`Move` wrapper |
-| App | `src/` | `main.rs` window + command-line, `app.rs` game flow (deal, move, undo, hint, finish, XP), `table.rs` frame loop, input, card drawing, scripted runs, `screens.rs` HUD, home and dialogs, `layout.rs` card positions, `art.rs` SVG card art, `sound.rs` synthesized sounds, `ui.rs` widgets, `store.rs` saving |
+| App | `src/` | `main.rs` window + command-line, `app.rs` game flow (deal, move, undo, hint, finish, XP), `table.rs` frame loop, input, card drawing, scripted runs, `screens.rs` HUD, home and dialogs, `layout.rs` card positions, `art.rs` SVG card art, `sound.rs` sounds, `work.rs` slow jobs off the main thread, `ui.rs` widgets, `store.rs` saving |
 | Packaging | `packaging/`, `.github/workflows/release.yml` | deb / rpm / Arch / tar.gz / Windows NSIS installer (paths still assume the old `native/` folder; untested here) |
 
 Deals are deterministic: mulberry32 RNG + Fisher–Yates (`cards.rs:32-69`), the same
@@ -206,15 +206,14 @@ Settings, Sound, Full screen; Home first when opened in a game), version at the 
 
 Card move 0.27 s (0.12 s with reduce motion), deal adds 0.08 s, cards 1.4× as tall as wide,
 invalid move shakes 0.4 s, toasts 2.0 / 3.4 s,
-confetti gravity 260 px/s². Sounds are synthesized at start-up (18 effects, `sound.rs:10-29`).
+confetti gravity 260 px/s². Sounds are made at start-up (`sound.rs`) from recorded cards, harp and vibraphone, with a few synthesized ones.
 Win celebration (`celebrate.rs`, `app.rs` `celebrate`/`celebrate_exit`): the 52 cards fly into one of 8 patterns
 (Ring, Spiral, Heart, Star, Suit rows, Fan, Flower, Waterfall), picked at random and never the same twice
 in a row; 0.018 s between cards, 0.9 s each; the pattern holds 0.6 s, then every card flies outwards off
 the screen, sweeping round from the top over 0.55 s (0.75 s each). The results open as the last cards
 leave (about 3.5 s; 0.4 s with reduce motion, which skips the cards). The table stays empty until the next deal.
-Rising tone: each Pyramid pair (not a King, which always plays the lowest note and leaves the run alone) and each Klondike card sent to a foundation plays one note higher;
-it drops back to the lowest note whenever a card is drawn from the deck (Undo steps it back one note).
-TriPeaks' streak tone already restarts on every draw (`app.rs` `do_move`, `Play::sound_run`).
+On a roll: each Pyramid pair (not a King, which has no note and leaves the run alone), each Klondike card sent to a foundation and each card of a TriPeaks streak plays the next step of a 20-step harp and vibraphone tune (`ROLL` in `sound.rs`), with a rolled chord every fifth card.
+Longer runs go round again from step 11. Drawing from the deck starts the tune again (`app.rs` `do_move`, `Play::sound_run`).
 
 ## Checks added in this workspace
 

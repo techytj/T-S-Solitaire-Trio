@@ -40,6 +40,7 @@ impl App {
         if self.ui.w <= 1.0 || self.ui.h <= 1.0 {
             return;
         }
+        crate::work::collect();
         self.poll_pending();
         self.help_clock();
         self.run_solver();
@@ -72,6 +73,7 @@ impl App {
         use macroquad::miniquad::{window::set_mouse_cursor, CursorIcon};
         set_mouse_cursor(if self.ui.hand { CursorIcon::Pointer } else { CursorIcon::Default });
         self.run_script();
+        self.rest();
     }
 
     fn draw_felt(&mut self) {

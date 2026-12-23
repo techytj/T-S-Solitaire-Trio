@@ -23,6 +23,7 @@ mod table;
 mod tex;
 mod ui;
 mod web;
+mod work;
 
 use app::{App, Script};
 use macroquad::miniquad::conf::{Icon, LinuxBackend, Platform};
@@ -163,10 +164,12 @@ async fn run() {
         if let Ok(bin) = macroquad::file::load_file("art.bin").await {
             art::prebuilt::load(&bin);
         }
+        web::LOADING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         macroquad::experimental::coroutines::start_coroutine(async {
             if let Ok(bin) = macroquad::file::load_file("art-extra.bin").await {
                 art::prebuilt::load(&bin);
             }
+            web::LOADING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
     let mut app = App::new(script);

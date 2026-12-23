@@ -48,6 +48,9 @@ pub struct Ui {
     pub down: bool,
     pub press_at: Vec2,
     pub press_id: u64,
+    /// a finger has been used (so this is something that can be turned)
+    pub touched: bool,
+    pub resized: bool,
     #[cfg(target_arch = "wasm32")]
     finger: u64,
     /// every finger that was down last frame
@@ -108,6 +111,8 @@ impl Ui {
             down: false,
             press_at: Vec2::ZERO,
             press_id: 0,
+            touched: false,
+            resized: false,
             #[cfg(target_arch = "wasm32")]
             finger: 0,
             #[cfg(target_arch = "wasm32")]
@@ -126,6 +131,7 @@ impl Ui {
         let px = screen_px();
         #[cfg(target_arch = "wasm32")]
         set_camera(&Camera2D { target: px / 2.0, zoom: vec2(2.0 / px.x, 2.0 / px.y), ..Default::default() });
+        self.resized = (self.w, self.h) != (px.x / self.u, px.y / self.u);
         self.w = px.x / self.u;
         self.h = px.y / self.u;
         let (mx, my) = mouse_position();
@@ -137,6 +143,7 @@ impl Ui {
         {
             // the newest finger counts, not a thumb resting on the edge
             let all = touches();
+            self.touched |= !all.is_empty();
             if let Some(t) = all.iter().find(|t| !self.fingers.contains(&t.id)) {
                 self.finger = t.id;
             }

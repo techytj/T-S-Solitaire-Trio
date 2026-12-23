@@ -93,12 +93,38 @@ pub fn entropy() -> u64 {
     }
 }
 
+/// Waits a little before the next frame, as nothing on screen is moving.
+pub fn rest() {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::sleep(std::time::Duration::from_millis(45));
+    // (the browser side also ends the wait at the first touch or key)
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        ffi::tstrio_rest(150)
+    }
+}
+
+/// Web: files still being fetched in the background, which is done frame by frame.
+#[cfg(target_arch = "wasm32")]
+pub static LOADING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn loading() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        LOADING.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod ffi {
     extern "C" {
         /// minutes to add to UTC for local time at that moment
         pub fn tstrio_tz_offset(secs: f64) -> f64;
         pub fn tstrio_random() -> f64;
+        pub fn tstrio_rest(ms: u32);
         pub fn tstrio_can_fullscreen() -> i32;
         pub fn tstrio_can_install() -> i32;
         pub fn tstrio_install();

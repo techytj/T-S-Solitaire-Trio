@@ -360,6 +360,8 @@ pub struct App {
     pub pending: Option<Pending>,
     pub views: Vec<CardView>,
     pub cards: Option<CardSet>,
+    /// sets made for other sizes, kept so going back to them is instant (oldest first)
+    pub spare_cards: Vec<CardSet>,
     pub want_px: u32,
     pub want_since: f64,
     pub felt: Option<(String, Texture2D)>,
@@ -370,6 +372,12 @@ pub struct App {
     pub thumbs: Option<(u32, Vec<Texture2D>)>,
     /// menu tile illustrations at one pixel width
     pub tile_tex: Option<(u32, Vec<Texture2D>)>,
+    /// the last width they were made for, new ones on the way, and the width wanted (since when)
+    pub spare_tiles: Option<(u32, Vec<Texture2D>)>,
+    pub tiles_job: Option<(u32, Receiver<Vec<Vec<u8>>>)>,
+    pub want_tiles: (u32, f64),
+    /// drawing at full speed until then (see `rest`)
+    pub awake: f64,
     pub sounds: HashMap<Sfx, Sound>,
     pub sound_rx: Option<Receiver<HashMap<Sfx, Vec<u8>>>>,
     pub events: Vec<(f64, Event)>,
@@ -430,6 +438,7 @@ thread_local! {
 
 #[cfg(target_arch = "wasm32")]
 fn web_sounds_or<T>(_native: impl FnOnce() -> Option<T>) -> Option<T> {
+    crate::web::LOADING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     macroquad::experimental::coroutines::start_coroutine(async {
         for fx in Sfx::all() {
             let ext = if crate::sound::web_wav(fx) { "wav" } else { "mp3" };
@@ -437,6 +446,7 @@ fn web_sounds_or<T>(_native: impl FnOnce() -> Option<T>) -> Option<T> {
                 WEB_SOUNDS.with(|w| w.borrow_mut().push((fx, snd)));
             }
         }
+        crate::web::LOADING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     });
     None
 }
@@ -450,7 +460,7 @@ fn unix_now() -> u64 {
     crate::web::unix_secs() as u64
 }
 
-fn random_seed() -> u32 {
+pub fn random_seed() -> u32 {
     let n = (crate::web::unix_secs() * 1e9) as u128;
     let mut x = (n as u64) ^ ((n >> 64) as u64) ^ crate::web::entropy().rotate_left(32);
     x ^= x >> 33;
@@ -526,6 +536,11 @@ impl App {
             hud_seen: vec![],
             fullscreen: false,
             cards_job: None,
+            spare_cards: vec![],
+            spare_tiles: None,
+            tiles_job: None,
+            want_tiles: (0, 0.0),
+            awake: 0.0,
             updater: crate::update::Updater::new(),
             selected_level,
             draft: None,
@@ -758,25 +773,7 @@ impl App {
         }
         // each board of a multi-board challenge gets its own fixed deal
         let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed.wrapping_add((round.max(1) - 1) * 7_919));
-        let winnable = obj.is_some();
-        let kopts = self.k_options();
-        let target = obj.as_ref().map(|o| o.target);
-        // the solvers recurse deeply, so deal on a thread with a roomy stack
-        let spawned = crate::web::job(move || {
-            let mut g = if let Some(t) = target {
-                Game::new_for_goal(kind, seed, difficulty, &t)
-            } else {
-                Game::new_with(kind, seed, difficulty, kopts)
-            };
-            // every hand must be solvable: if no proven deal turned up, try fresh seeds
-            // (challenge seeds are fixed, so those keep their deal)
-            let mut tries = 0;
-            while !g.1 && !winnable && tries < 8 {
-                g = Game::new_with(kind, random_seed(), difficulty, kopts);
-                tries += 1;
-            }
-            g
-        });
+        let spawned = crate::work::deal(kind, seed, difficulty, self.k_options(), obj.as_ref().map(|o| o.target));
         let Some(rx) = spawned else { return };
         self.sfx(Sfx::Shuffle);
         self.pending = Some(Pending { rx, obj, round, carry, boards, solver_used, t0: self.now });
@@ -944,6 +941,12 @@ impl App {
 
     // ---------- geometry and card views ----------
 
+    fn geometry_for(&self, kind: GameKind, w: f32, h: f32) -> Geo {
+        let s = &self.prog.settings;
+        let foot = if kind == GameKind::Klondike { 0.0 } else { 12.0 };
+        layout::geometry(kind, w, rail_w(w, h), h - hud_h(w, h) - tool_bar_h(w, h) - foot, s.k_compact, s.k_right, s.easy_read)
+    }
+
     pub fn update_geometry(&mut self) {
         let Some(p) = &self.play else { return };
         let (w, h) = (self.ui.w, self.ui.h);
@@ -956,19 +959,17 @@ impl App {
             self.dirty = true;
         }
         self.table_y = hh;
-        let s = &self.prog.settings;
-        let foot = if matches!(p.game, Game::Klondike(_)) { 0.0 } else { 12.0 };
-        let g = layout::geometry(&p.game, w, rail_w(w, h), h - hh - tool_bar_h(w, h) - foot, s.k_compact, s.k_right, s.easy_read);
+        let g = self.geometry_for(p.kind(), w, h);
         if g.compact != self.geo.compact || g.easy != self.geo.easy || g.mirror != self.geo.mirror || (g.w - self.geo.w).abs() > 0.01 || (g.height - self.geo.height).abs() > 0.01 || (g.width - self.geo.width).abs() > 0.01 {
             self.dirty = true;
         }
         self.geo = g;
     }
 
-    /// (Re)rasterises the card faces when the on-screen card size changes.
-    pub fn ensure_cards(&mut self) {
-        let card_w = if self.play.is_some() && !self.home { self.geo.w } else { 96.0 };
-        let px = (card_w * self.ui.u).round().clamp(16.0, 300.0) as u32;
+    /// How wide the cards come out (in pixels), and which faces suit that, for a game
+    /// on a screen this big.
+    fn card_look(&self, kind: GameKind, w: f32, h: f32) -> (u32, art::Face) {
+        let card_w = self.geometry_for(kind, w, h).w;
         let face = if self.prog.settings.easy_read {
             art::Face::Easy
         } else if card_w < 66.0 {
@@ -976,42 +977,73 @@ impl App {
         } else {
             art::Face::Classic
         };
+        ((card_w * self.ui.u).round().clamp(16.0, 300.0) as u32, face)
+    }
+
+    /// Gets the card pictures ready when their size on screen changes. On the home
+    /// screen that's the size the game in front will use, so it starts at once.
+    pub fn ensure_cards(&mut self) {
+        let kind = self.play.as_ref().filter(|_| !self.home).map_or(GameKind::ALL[self.lobby_sel], |p| p.kind());
+        let (w, h) = (self.ui.w, self.ui.h);
+        let (px, face) = self.card_look(kind, w, h);
         let back = self.prog.settings.back.clone();
-        let needs = match &self.cards {
-            None => true,
-            Some(c) => c.px_w != px || c.face != face || c.back_key != back,
-        };
-        if !needs {
+        // a finished job: use it, or keep it for later
+        if let Some((_, _, _, rx)) = &self.cards_job {
+            match rx.try_recv() {
+                Ok(p) => {
+                    let set = CardSet::upload(p);
+                    self.spare_cards.push(set);
+                    self.trim_spares();
+                    self.cards_job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.cards_job = None,
+                Err(_) => {}
+            }
+        }
+        if self.cards.as_ref().is_some_and(|c| c.is(px, face, &back)) {
+            self.want_px = px;
+            // turning a tablet: have the cards for the other way round ready too
+            if self.ui.touched && self.cards_job.is_none() {
+                let (tp, tf) = self.card_look(kind, h, w);
+                if (tp, tf) != (px, face) && !self.spare_cards.iter().any(|c| c.is(tp, tf, &back)) {
+                    self.start_cards(tp, tf, back);
+                }
+            }
             return;
         }
-        let first = self.cards.is_none();
-        // wait until a window resize settles before re-rasterising
+        // made before (the other way round, or the other game)
+        if let Some(i) = self.spare_cards.iter().position(|c| c.is(px, face, &back)) {
+            let set = self.spare_cards.remove(i);
+            self.spare_cards.extend(self.cards.replace(set));
+            self.trim_spares();
+            return;
+        }
+        // wait until a window resize settles before drawing them again
         if px != self.want_px {
             self.want_px = px;
             self.want_since = self.now;
         }
-        let scripted = self.script.is_some() && !matches!(self.script, Some(Script::Bench));
-        if first || scripted {
+        let bench = matches!(self.script, Some(Script::Bench));
+        if self.cards.is_none() || (self.script.is_some() && !bench) {
             self.cards = Some(CardSet::build(px, face, &back));
             return;
         }
-        // a finished job for this size: swap it in
-        if let Some((jp, jc, jb, rx)) = &self.cards_job {
-            if (*jp, *jc, jb.as_str()) == (px, face, back.as_str()) {
-                if let Ok(p) = rx.try_recv() {
-                    self.cards = Some(CardSet::upload(p));
-                    self.cards_job = None;
-                }
-                return;
-            }
+        // the old cards stay on screen, scaled, until the new ones are ready
+        let started = self.cards_job.as_ref().is_some_and(|(jp, jc, jb, _)| (*jp, *jc, jb.as_str()) == (px, face, back.as_str()));
+        if !started && (self.now - self.want_since > 0.18 || bench) {
+            self.start_cards(px, face, back);
         }
-        // otherwise start one (the old cards stay on screen, scaled, until it's ready;
-        // making a set takes long enough on the main thread to be a visible hitch)
-        if self.now - self.want_since > 0.18 || matches!(self.script, Some(Script::Bench)) {
-            let b = back.clone();
-            if let Some(rx) = crate::web::job(move || CardSet::raster(px, face, &b)) {
-                self.cards_job = Some((px, face, back, rx));
-            }
+    }
+
+    /// (each set takes a good few megabytes, so only the last two are kept)
+    fn trim_spares(&mut self) {
+        let extra = self.spare_cards.len().saturating_sub(2);
+        self.spare_cards.drain(..extra);
+    }
+
+    fn start_cards(&mut self, px: u32, face: art::Face, back: String) {
+        if let Some(rx) = crate::work::cards(px, face, &back) {
+            self.cards_job = Some((px, face, back, rx));
         }
     }
 
@@ -1124,8 +1156,8 @@ impl App {
             self.toast(Icon::Key, "Off the Solver's path", "Working out a new plan from here.", false, true);
         }
         let is_draw = matches!(mv, Move::K(klondike::Move::Draw) | Move::P(pyramid::Move::Draw) | Move::T(tripeaks::Move::Draw));
-        // the rising tone starts again from the bottom each time a card comes from the deck
-        // (a Pyramid King clearing alone keeps a fixed note and doesn't move the run)
+        // the tune of a run starts again each time a card comes from the deck
+        // (a Pyramid King clearing alone has no note and doesn't move the run)
         let pitched = matches!(mv, Move::P(pyramid::Move::Pair(..)) | Move::K(klondike::Move::Move { to: klondike::To::Found, .. }));
         let run = {
             let p = self.play.as_mut().unwrap();
@@ -1147,7 +1179,8 @@ impl App {
                 (Game::Klondike(st), Move::K(klondike::Move::Move { to, .. })) => {
                     let _ = st;
                     if to == klondike::To::Found {
-                        self.sfx(Sfx::Foundation(run));
+                        self.sfx(Sfx::Place(0));
+                        self.sfx(Sfx::Foundation(run.saturating_add(1)));
                         landed = sent_home;
                     } else {
                         self.sfx(Sfx::Place(0));
@@ -1156,9 +1189,13 @@ impl App {
                         self.later(0.12, Event::Sound(Sfx::Flip(0)));
                     }
                 }
-                (Game::Pyramid(_), Move::P(pyramid::Move::King(_))) => self.sfx(Sfx::Pair(0)),
-                (Game::Pyramid(_), _) => self.sfx(Sfx::Pair(run)),
+                (Game::Pyramid(_), Move::P(pyramid::Move::King(_))) => self.sfx(Sfx::Sweep),
+                (Game::Pyramid(_), _) => {
+                    self.sfx(Sfx::Sweep);
+                    self.sfx(Sfx::Pair(run.saturating_add(1)));
+                }
                 (Game::Tripeaks(st), _) => {
+                    self.sfx(Sfx::Place(0));
                     self.sfx(Sfx::Streak(st.streak.min(255) as u8));
                     if res.peak {
                         self.later(0.15, Event::Sound(Sfx::Peak));
@@ -1707,12 +1744,74 @@ impl App {
     /// Rasterises the three menu tile illustrations (300×400 art) at `px` wide.
     pub fn ensure_tiles(&mut self, px: u32) {
         let px = px.clamp(64, 1200);
+        let load = |v: Vec<Vec<u8>>, px: u32| -> Vec<Texture2D> { v.iter().map(|b| art::texture_of(b, px, crate::work::tile_h(px))).collect() };
+        if let Some((p, rx)) = &self.tiles_job {
+            let p = *p;
+            match rx.try_recv() {
+                Ok(v) => {
+                    self.tiles_job = None;
+                    self.spare_tiles = Some((p, load(v, p)));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.tiles_job = None,
+                Err(_) => {}
+            }
+        }
         if self.tile_tex.as_ref().is_some_and(|(p, _)| *p == px) {
             return;
         }
-        let ph = (px as f32 * 4.0 / 3.0).round() as u32;
-        let v = (0..3).map(|i| art::texture(&art::tile_svg(i), px, ph)).collect();
-        self.tile_tex = Some((px, v));
+        if self.spare_tiles.as_ref().is_some_and(|(p, _)| *p == px) {
+            std::mem::swap(&mut self.tile_tex, &mut self.spare_tiles);
+            return;
+        }
+        if self.tile_tex.is_none() || self.script.is_some() {
+            let v = (0..3).map(|i| art::texture(&art::tile_svg(i), px, crate::work::tile_h(px))).collect();
+            self.tile_tex = Some((px, v));
+            return;
+        }
+        // the old ones stay, scaled, while new ones are drawn (once a resize settles)
+        if self.want_tiles.0 != px {
+            self.want_tiles = (px, self.now);
+        }
+        if self.now - self.want_tiles.1 > 0.18 && self.tiles_job.as_ref().is_none_or(|(p, _)| *p != px) {
+            self.tiles_job = crate::work::tiles(px).map(|rx| (px, rx));
+        }
+    }
+
+    /// Nothing is moving and nobody is touching anything: draw only now and then, which
+    /// saves the battery. Any touch, key or mouse move brings back full speed at once.
+    pub fn rest(&mut self) {
+        if self.script.is_some() {
+            return;
+        }
+        let now = self.now;
+        let ui = &self.ui;
+        let input = ui.delta != Vec2::ZERO || ui.pressed || ui.released || ui.down || ui.wheel != 0.0 || !get_keys_down().is_empty() || !get_keys_released().is_empty() || ui.resized;
+        let p = self.play.as_ref().filter(|_| !self.home);
+        let moving = self.intro.is_some()
+            || self.pending.is_some()
+            || self.drag.is_some()
+            || self.cards_job.is_some()
+            || self.tiles_job.is_some()
+            || self.sound_rx.is_some()
+            || crate::web::loading()
+            || crate::work::busy()
+            || !self.events.is_empty()
+            || !self.toasts.is_empty()
+            || !self.confetti.is_empty()
+            || now < self.celebrating_until
+            || self.lobby_drag
+            || self.lobby_pos != self.lobby_sel as f32
+            || self.views.iter().any(|v| v.anim.is_some())
+            || matches!(self.modal, Some(Modal::Naming { .. } | Modal::Help { .. }))
+            || matches!(self.updater.phase(), crate::update::Phase::Checking | crate::update::Phase::Downloading { .. } | crate::update::Phase::Installing { .. } | crate::update::Phase::Restarting)
+            || p.is_some_and(|p| p.auto || p.hint_hold || now - p.hint_t < 5.5 || p.guide.thinking())
+            || (p.is_some() && !self.prog.settings.reduce_motion && self.can_finish());
+        if input || moving {
+            // (long enough for a box to open or a count to finish)
+            self.awake = now + 1.5;
+        } else if now > self.awake {
+            crate::web::rest();
+        }
     }
 
     pub fn ensure_thumbs(&mut self, px: u32) {

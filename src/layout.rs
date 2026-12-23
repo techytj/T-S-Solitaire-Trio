@@ -81,10 +81,10 @@ fn clamp(v: f32, a: f32, b: f32) -> f32 {
 
 /// `side` is kept clear of cards at both the left and right edge.
 /// `compact` and `mirror` are the Klondike layout options (ignored by the other games).
-pub fn geometry(g: &Game, width: f32, side: f32, height: f32, compact: bool, mirror: bool, easy: bool) -> Geo {
+pub fn geometry(kind: tstrio_core::GameKind, width: f32, side: f32, height: f32, compact: bool, mirror: bool, easy: bool) -> Geo {
     let pad = clamp(width * 0.014, 6.0, 18.0);
-    match g {
-        Game::Klondike(_) => {
+    match kind {
+        tstrio_core::GameKind::Klondike => {
             // Classic: roomy columns; Compact: tight columns, so cards can be larger
             let (gap_k, rows, row_gap) = if compact { (0.06, 3.2, 3.0) } else { (0.14, 3.6, 1.6) };
             let w = ((width - 2.0 * (pad + side)) / (7.0 + 6.0 * gap_k)).min((height - 2.0 * pad) / (1.4 * rows)).min(132.0);
@@ -93,12 +93,12 @@ pub fn geometry(g: &Game, width: f32, side: f32, height: f32, compact: bool, mir
             let x0 = (width - (7.0 * w + 6.0 * gap)) / 2.0;
             Geo { w, h, gap, pad, width, side, height, x0, top_y: pad, tab_y: pad + h + gap * row_gap, compact, mirror, easy, ..Default::default() }
         }
-        Game::Pyramid(_) => {
+        tstrio_core::GameKind::Pyramid => {
             let w = ((width - 2.0 * (pad + side)) / 7.75).min((height - 2.0 * pad) / (1.4 * 4.75)).min(128.0);
             let h = w * 1.4;
             Geo { w, h, pad, width, side, height, sx: w * 1.1, dy: h * 0.43, ..Default::default() }
         }
-        Game::Tripeaks(_) => {
+        tstrio_core::GameKind::Tripeaks => {
             let k = if width < 600.0 { 0.94 } else { 1.025 };
             let w = ((width - 2.0 * (pad + side)) / (9.0 * k + 1.05)).min((height - 2.0 * pad) / (1.4 * 3.9)).min(118.0);
             let h = w * 1.4;

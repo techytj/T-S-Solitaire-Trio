@@ -17,6 +17,8 @@ pub enum Sfx {
     Deal,
     Shuffle,
     Foundation(u8),
+    /// two cards swept off together
+    Sweep,
     Pair(u8),
     Streak(u8),
     Select,
@@ -38,9 +40,9 @@ impl Sfx {
     /// Clamp variant numbers to the ones rendered.
     pub fn norm(self) -> Sfx {
         match self {
-            Sfx::Foundation(n) => Sfx::Foundation(n.min(14)),
-            Sfx::Pair(n) => Sfx::Pair(n.min(26)),
-            Sfx::Streak(n) => Sfx::Streak(n.clamp(1, 19)),
+            Sfx::Foundation(n) => Sfx::Foundation(roll_step(n)),
+            Sfx::Pair(n) => Sfx::Pair(roll_step(n)),
+            Sfx::Streak(n) => Sfx::Streak(roll_step(n)),
             Sfx::Flip(n) => Sfx::Flip(n % TAKES),
             Sfx::Place(n) => Sfx::Place(n % TAKES),
             s => s,
@@ -58,15 +60,16 @@ impl Sfx {
             Sfx::Rewind,
             Sfx::Hint,
             Sfx::Button,
+            Sfx::Sweep,
             Sfx::Peak,
             Sfx::Achievement,
             Sfx::Win,
             Sfx::Lose,
         ];
         v.extend((0..TAKES).flat_map(|n| [Sfx::Flip(n), Sfx::Place(n)]));
-        v.extend((0..=14).map(Sfx::Foundation));
-        v.extend((0..=26).map(Sfx::Pair));
-        v.extend((1..=19).map(Sfx::Streak));
+        v.extend((1..=ROLL.len() as u8).map(Sfx::Foundation));
+        v.extend((1..=ROLL.len() as u8).map(Sfx::Pair));
+        v.extend((1..=ROLL.len() as u8).map(Sfx::Streak));
         v
     }
 }
@@ -168,6 +171,68 @@ impl Card {
     }
 }
 
+/// A concert harp and a vibraphone, from the Versilian Community Sample Library
+/// (CC0; see assets/notes/trim.py). Raw 16-bit mono, one file per few notes.
+type Notes = &'static [(i32, &'static [u8])];
+#[cfg(not(target_arch = "wasm32"))]
+const HARP: Notes = &[(55, include_bytes!("../assets/notes/harp-55.pcm")), (59, include_bytes!("../assets/notes/harp-59.pcm")), (62, include_bytes!("../assets/notes/harp-62.pcm")), (65, include_bytes!("../assets/notes/harp-65.pcm")), (69, include_bytes!("../assets/notes/harp-69.pcm")), (72, include_bytes!("../assets/notes/harp-72.pcm")), (76, include_bytes!("../assets/notes/harp-76.pcm")), (79, include_bytes!("../assets/notes/harp-79.pcm")), (83, include_bytes!("../assets/notes/harp-83.pcm")), (86, include_bytes!("../assets/notes/harp-86.pcm"))];
+#[cfg(not(target_arch = "wasm32"))]
+const VIBES: Notes = &[(57, include_bytes!("../assets/notes/vibes-57.pcm")), (60, include_bytes!("../assets/notes/vibes-60.pcm")), (64, include_bytes!("../assets/notes/vibes-64.pcm")), (67, include_bytes!("../assets/notes/vibes-67.pcm")), (71, include_bytes!("../assets/notes/vibes-71.pcm")), (74, include_bytes!("../assets/notes/vibes-74.pcm")), (77, include_bytes!("../assets/notes/vibes-77.pcm")), (81, include_bytes!("../assets/notes/vibes-81.pcm"))];
+#[cfg(target_arch = "wasm32")]
+const HARP: Notes = &[];
+#[cfg(target_arch = "wasm32")]
+const VIBES: Notes = &[];
+
+/// Being on a roll, one entry a card: (vibraphone notes, harp notes), as MIDI numbers.
+/// It gets fuller, not higher: a tune that wanders around the middle of the harp while
+/// the chords under it change, with a rolled chord every fifth card. D, B minor, G,
+/// then D again and home by way of A. Neighbours share most of their notes, so they
+/// ring on into each other however fast the cards go.
+const ROLL: [(&[i32], &[i32]); 20] = [
+    (&[69], &[]),
+    (&[66], &[74]),
+    (&[69], &[62, 73]),
+    (&[66], &[69, 76]),
+    (&[59, 66], &[62, 66, 69, 74, 78]),
+    (&[66], &[71, 74]),
+    (&[62], &[69, 73]),
+    (&[66], &[71, 78]),
+    (&[69], &[74, 76]),
+    (&[55, 62], &[59, 67, 71, 74, 78, 81]),
+    (&[67], &[71, 76]),
+    (&[62], &[74, 78]),
+    (&[69], &[73, 76]),
+    (&[64], &[71, 76, 81]),
+    (&[57, 62], &[62, 69, 74, 76, 78, 81]),
+    (&[67], &[71, 74, 79]),
+    (&[64], &[71, 78]),
+    (&[69], &[73, 76, 81]),
+    (&[67], &[74, 76, 79]),
+    (&[62, 69], &[57, 62, 66, 69, 74, 78, 81, 86]),
+];
+/// The entry for the n-th card in a row; a longer run goes round from the second half.
+fn roll_step(n: u8) -> u8 {
+    if n <= 20 { n.max(1) } else { 11 + (n - 11) % 10 }
+}
+
+fn roll(s: &mut Synth, n: u8, level: f32) {
+    // (sits just above the sound of the cards)
+    let level = level * 0.55;
+    let (vibes, harp) = ROLL[n as usize - 1];
+    let big = harp.len() > 4;
+    for (i, &m) in vibes.iter().enumerate() {
+        s.pluck(0.004 + i as f32 * 0.02, VIBES, m, level * if big { 0.17 } else { 0.21 }, -0.18);
+    }
+    // the harp rolls upwards, a touch unevenly, as a hand would
+    let gap = if big { 0.046 } else { 0.034 };
+    for (i, &m) in harp.iter().enumerate() {
+        let last = i + 1 == harp.len();
+        let g = if last { 0.30 } else if big { 0.17 } else { 0.20 } * s.rng.range(0.92, 1.06);
+        let at = 0.008 + i as f32 * gap + s.rng.range(0.0, 0.005);
+        s.pluck(at, HARP, m, level * g, -0.30 + 0.75 * i as f32 / harp.len().max(2) as f32);
+    }
+}
+
 /// Exponential attack/decay envelope like Web Audio's exponentialRampToValueAtTime.
 fn env(t: f32, attack: f32, dur: f32, gain: f32) -> f32 {
     let lo = 0.0001f32;
@@ -202,6 +267,26 @@ impl Synth {
             let o = &mut self.real[from + i];
             o.0 += (l + r) / 2.0;
             o.1 += (l - r) / 2.0;
+        }
+    }
+    /// A recorded note, tuned from the nearest one there is; `pan` is -1 (left) to 1.
+    fn pluck(&mut self, t: f32, notes: Notes, midi: i32, gain: f32, pan: f32) {
+        let Some(&(m, b)) = notes.iter().min_by_key(|(m, _)| (m - midi).abs()) else { return };
+        let speed = 2f32.powf((midi - m) as f32 / 12.0);
+        let at = |i: usize| b.get(i * 2..i * 2 + 2).map_or(0.0, |v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0);
+        let from = (t.max(0.0) * RATE_F) as usize;
+        let n = ((b.len() / 2) as f32 / speed) as usize;
+        self.ensure(from + n);
+        self.real.resize(self.real.len().max(from + n), (0.0, 0.0));
+        for i in 0..n {
+            let p = i as f32 * speed;
+            let (k, f) = (p as usize, p.fract());
+            // a smooth curve through four samples keeps the top end clean
+            let (a, b, c, d) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
+            let v = (b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))) * gain;
+            self.real[from + i].0 += v;
+            self.real[from + i].1 += v * pan;
+            self.wet[from + i] += v * 0.55; // the hall only: the note itself is in `real`
         }
     }
     fn ensure(&mut self, n: usize) {
@@ -395,21 +480,14 @@ pub fn render(fx: Sfx) -> (Vec<f32>, Vec<f32>) {
             s.card(t + 0.66, Card::Shove(1), 0.30, 1.0);
             s.card(t + 0.82, Card::Place(1), 0.40, 1.0);
         }
-        Sfx::Foundation(n) => {
-            s.card(t, Card::Place(n), 0.55, 1.0);
-            s.bell(t + 0.03, note((n as i32).min(14), 659.25), 0.032, 0.8);
+        Sfx::Sweep => {
+            s.card(t, Card::Slide(2), 0.40, 1.0);
+            s.card(t + 0.06, Card::Slide(5), 0.34, 0.97);
         }
-        Sfx::Pair(n) => {
-            // two cards swept off together
-            s.card(t, Card::Slide(n), 0.40, 1.0);
-            s.card(t + 0.06, Card::Slide(n + 3), 0.34, 0.97);
-            s.bell(t + 0.02, note(n as i32, 587.33), 0.034, 0.7);
-            s.bell(t + 0.09, note(n as i32 + 2, 587.33), 0.030, 0.8);
-        }
-        Sfx::Streak(n) => {
-            s.card(t, Card::Place(n), 0.50, 1.02);
-            s.bell(t + 0.03, note((n as i32 - 1).min(18), 440.0), 0.050, 0.9);
-        }
+        // (the card itself is heard separately, in App::do_move)
+        Sfx::Foundation(n) => roll(&mut s, n, 0.62),
+        Sfx::Pair(n) => roll(&mut s, n, 0.85),
+        Sfx::Streak(n) => roll(&mut s, n, 1.0),
         Sfx::Select => {
             s.card(t, Card::Slide(1), 0.20, 1.0);
         }
@@ -564,7 +642,7 @@ pub fn file_stem(fx: Sfx) -> String {
 /// Effects short enough that the web build ships them as WAV, so they play with no
 /// MP3 start-up delay (the rest are MP3 to keep the download small).
 pub fn web_wav(fx: Sfx) -> bool {
-    matches!(fx, Sfx::Flip(_) | Sfx::Pick | Sfx::Place(_) | Sfx::Slide | Sfx::Invalid | Sfx::Undo | Sfx::Select | Sfx::Button)
+    matches!(fx, Sfx::Flip(_) | Sfx::Pick | Sfx::Place(_) | Sfx::Slide | Sfx::Invalid | Sfx::Undo | Sfx::Select | Sfx::Button | Sfx::Sweep)
 }
 
 pub fn render_all() -> HashMap<Sfx, Vec<u8>> {
@@ -596,7 +674,7 @@ mod tests {
     /// Card sounds start at once (no lag after a tap) and last long enough to be heard.
     #[test]
     fn card_sounds_are_prompt() {
-        for fx in [Sfx::Flip(0), Sfx::Flip(1), Sfx::Flip(2), Sfx::Flip(3), Sfx::Pick, Sfx::Place(0), Sfx::Place(1), Sfx::Place(2), Sfx::Place(3), Sfx::Undo, Sfx::Select, Sfx::Foundation(5), Sfx::Pair(3), Sfx::Streak(4), Sfx::Slide, Sfx::Deal, Sfx::Shuffle, Sfx::Rewind] {
+        for fx in [Sfx::Flip(0), Sfx::Flip(1), Sfx::Flip(2), Sfx::Flip(3), Sfx::Pick, Sfx::Place(0), Sfx::Place(1), Sfx::Place(2), Sfx::Place(3), Sfx::Undo, Sfx::Select, Sfx::Sweep, Sfx::Foundation(5), Sfx::Pair(3), Sfx::Streak(4), Sfx::Streak(20), Sfx::Slide, Sfx::Deal, Sfx::Shuffle, Sfx::Rewind] {
             let (v, _) = render(fx);
             let peak = v.iter().fold(0f32, |m, x| m.max(x.abs()));
             let ms = |i: usize| i as f32 / RATE_F * 1000.0;

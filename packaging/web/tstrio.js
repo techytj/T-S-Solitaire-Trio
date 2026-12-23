@@ -1,4 +1,41 @@
 // The browser side of src/web.rs: local time, randomness and saved progress.
+let restFor = 0; // the game has nothing moving: how long the next frame can wait (ms)
+
+// The other side of src/work.rs: slow jobs go to a worker (worker.js), so the screen
+// never freezes. If it can't start, the game does them itself.
+const work = {
+  worker: null, broken: !window.Worker, next: 1, jobs: new Map(), // id -> null, or the answer
+  open() {
+    if (this.worker || this.broken) return;
+    try {
+      this.worker = new Worker("worker.js");
+      this.worker.onmessage = (e) => { if (this.jobs.has(e.data.id)) this.jobs.set(e.data.id, e.data.out || "failed"); };
+      this.worker.onerror = () => this.fail();
+    } catch (e) { this.fail(); }
+  },
+  fail() {
+    this.broken = true;
+    if (this.worker) this.worker.terminate();
+    this.worker = null;
+    for (const id of this.jobs.keys()) if (this.jobs.get(id) === null) this.jobs.set(id, "failed");
+  },
+  start(job) {
+    this.open();
+    if (this.broken) return -1;
+    const id = this.next++;
+    this.jobs.set(id, null);
+    this.worker.postMessage({ id, job }, [job.buffer]);
+    setTimeout(() => { if (this.jobs.get(id) === null) this.fail(); }, 20000);
+    return id;
+  },
+  len(id) {
+    const out = this.jobs.get(id);
+    if (out === null) return -1;
+    if (!out || out === "failed") { this.jobs.delete(id); return -2; }
+    return out.length;
+  },
+  take(id) { const out = this.jobs.get(id); this.jobs.delete(id); return out; },
+};
 miniquad_add_plugin({
   name: "tstrio",
   version: 1,
@@ -19,6 +56,10 @@ miniquad_add_plugin({
     importObject.env.tstrio_can_fullscreen = () => (canFull && !standalone ? 1 : 0);
     importObject.env.tstrio_can_install = () => (window.tstrioInstall && tstrioInstall.can() ? 1 : 0);
     importObject.env.tstrio_install = () => { if (window.tstrioInstall) tstrioInstall.install(); };
+    importObject.env.tstrio_rest = (ms) => { restFor = ms; };
+    importObject.env.tstrio_work_start = (ptr, len) => work.start(bytes(ptr, len).slice());
+    importObject.env.tstrio_work_len = (id) => work.len(id);
+    importObject.env.tstrio_work_take = (id, dst) => { const b = work.take(id); if (b) bytes(dst, b.length).set(b); };
     importObject.env.tstrio_store_len = (kp, kl) => {
       const v = get(str(kp, kl));
       if (v === null) { pending = null; return -1; }
@@ -48,7 +89,18 @@ miniquad_add_plugin({
     wasm_exports.touch(SAPP_EVENTTYPE_TOUCHES_MOVED, id, at.x, -10000);
     wasm_exports.touch(SAPP_EVENTTYPE_TOUCHES_ENDED, id, at.x, -10000);
   };
+  let resting = 0;
+  const wake = () => { restFor = 0; if (resting) { clearTimeout(resting); resting = 0; requestAnimationFrame(animation); } };
+  for (const type of ["pointerdown", "pointermove", "mousemove", "touchstart", "touchmove", "touchend", "wheel", "keydown", "keyup", "resize", "focus", "pageshow"])
+    window.addEventListener(type, wake, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", wake);
   animation = function () {
+    if (restFor > 0) {
+      const ms = restFor;
+      restFor = 0;
+      resting = setTimeout(() => { resting = 0; requestAnimationFrame(animation); }, ms);
+      return;
+    }
     if (window.scrollX || window.scrollY) window.scrollTo(0, 0); // Safari can leave the page shifted
     const w = Math.floor(canvas.clientWidth * dpi_scale()), h = Math.floor(canvas.clientHeight * dpi_scale());
     if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) resize(canvas, wasm_exports.resize);

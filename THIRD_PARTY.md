@@ -21,3 +21,9 @@ chimes and button sounds are synthesized by the app; the card sounds are recordi
 
 The card sounds are cut from recordings in "Casino Audio" by Kenney (https://kenney.nl),
 released under CC0 1.0 (public domain).
+
+## Harp and vibraphone
+
+The notes heard on a run of cards are cut from recordings in the "Versilian Community
+Sample Library" by Versilian Studios (https://github.com/sgossner/VCSL), released under
+CC0 1.0 (public domain).
