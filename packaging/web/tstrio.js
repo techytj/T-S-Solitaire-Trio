@@ -34,3 +34,46 @@ miniquad_add_plugin({
     };
   },
 });
+
+// Turning an iPad: Safari can settle the page's new size after its only resize
+// event, so the size is checked before every frame, and taps are always matched to
+// the picture that's on screen.
+{
+  const drawFrame = animation;
+  const held = new Map(); // fingers on the table: id -> where it was last seen
+  // Let go of a finger off the top of the screen: a held card goes back, nothing is tapped
+  const lift = (id) => {
+    const at = held.get(id);
+    if (!at || !held.delete(id) || !wasm_exports) return;
+    wasm_exports.touch(SAPP_EVENTTYPE_TOUCHES_MOVED, id, at.x, -10000);
+    wasm_exports.touch(SAPP_EVENTTYPE_TOUCHES_ENDED, id, at.x, -10000);
+  };
+  animation = function () {
+    if (window.scrollX || window.scrollY) window.scrollTo(0, 0); // Safari can leave the page shifted
+    const w = Math.floor(canvas.clientWidth * dpi_scale()), h = Math.floor(canvas.clientHeight * dpi_scale());
+    if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) resize(canvas, wasm_exports.resize);
+    drawFrame();
+  };
+  mouse_relative_position = function (clientX, clientY) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (clientX - r.left) * canvas.width / (r.width || 1), y: (clientY - r.top) * canvas.height / (r.height || 1) };
+  };
+  const seen = (e) => { for (const t of e.changedTouches) held.set(t.identifier, mouse_relative_position(t.clientX, t.clientY)); };
+  // (on the window, so these run before the game's own handlers on the canvas)
+  const first = (type, f) => window.addEventListener(type, (e) => { if (e.target === canvas) f(e); }, { capture: true, passive: true });
+  first("touchstart", (e) => {
+    // a finger whose lift was never reported would otherwise stay down for good
+    const down = new Set(Array.from(e.touches, (t) => t.identifier));
+    for (const [id, at] of held) {
+      if (down.has(id)) continue;
+      held.delete(id);
+      wasm_exports.touch(SAPP_EVENTTYPE_TOUCHES_CANCELED, id, at.x, at.y);
+    }
+    seen(e);
+  });
+  first("touchmove", seen);
+  first("touchend", (e) => { for (const t of e.changedTouches) held.delete(t.identifier); });
+  first("touchcancel", (e) => { e.stopPropagation(); for (const t of e.changedTouches) lift(t.identifier); });
+  // the table is laid out afresh, so whatever a finger was holding has moved
+  matchMedia("(orientation: portrait)").addEventListener("change", () => { for (const id of [...held.keys()]) lift(id); });
+}

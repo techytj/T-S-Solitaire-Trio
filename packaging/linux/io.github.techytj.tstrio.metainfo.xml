@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.3" date="2026-12-22">
+      <description><p>Web version: taps land where they should after you turn a tablet or phone, and when a thumb is resting on the edge of the screen.</p></description>
+    </release>
     <release version="2.5.2" date="2026-12-22">
       <description><p>Easy and Medium can now be won just by playing the obvious moves, in every game. How to play for each game, Undo all in every mode, tidier Settings in groups, and the games' names on the home cards.</p></description>
     </release>

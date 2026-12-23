@@ -48,6 +48,11 @@ pub struct Ui {
     pub down: bool,
     pub press_at: Vec2,
     pub press_id: u64,
+    #[cfg(target_arch = "wasm32")]
+    finger: u64,
+    /// every finger that was down last frame
+    #[cfg(target_arch = "wasm32")]
+    fingers: Vec<u64>,
     pub wheel: f32,
     pub layer: Layer,
     pub active: Layer,
@@ -103,6 +108,10 @@ impl Ui {
             down: false,
             press_at: Vec2::ZERO,
             press_id: 0,
+            #[cfg(target_arch = "wasm32")]
+            finger: 0,
+            #[cfg(target_arch = "wasm32")]
+            fingers: Vec::new(),
             wheel: 0.0,
             layer: Layer::Base,
             active: Layer::Base,
@@ -125,8 +134,16 @@ impl Ui {
         // Web: a tap that doesn't move only presses the simulated mouse, it never moves
         // it, so take the finger's own position (already in device pixels)
         #[cfg(target_arch = "wasm32")]
-        if let Some(t) = touches().first() {
-            m = t.position / self.u;
+        {
+            // the newest finger counts, not a thumb resting on the edge
+            let all = touches();
+            if let Some(t) = all.iter().find(|t| !self.fingers.contains(&t.id)) {
+                self.finger = t.id;
+            }
+            self.fingers = all.iter().map(|t| t.id).collect();
+            if let Some(t) = all.iter().find(|t| t.id == self.finger) {
+                m = t.position / self.u;
+            }
         }
         self.delta = m - self.mouse;
         self.mouse = m;
