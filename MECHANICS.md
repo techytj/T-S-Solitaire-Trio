@@ -213,7 +213,7 @@ in a row; 0.018 s between cards, 0.9 s each; the pattern holds 0.6 s, then every
 the screen, sweeping round from the top over 0.55 s (0.75 s each). The results open as the last cards
 leave (about 3.5 s; 0.4 s with reduce motion, which skips the cards). The table stays empty until the next deal.
 On a roll: each Pyramid pair (not a King, which has no note and leaves the run alone), each Klondike card sent to a foundation and each card of a TriPeaks streak plays the next step of a 20-step harp and vibraphone tune (`ROLL` in `sound.rs`), with a rolled chord every fifth card.
-Longer runs go round again from step 11. Drawing from the deck starts the tune again (`app.rs` `do_move`, `Play::sound_run`).
+Longer runs go round again from step 11. Drawing from the deck starts the tune again, and Undo steps it back one (`app.rs` `do_move`, `Play::sound_run`).
 
 ## Checks added in this workspace
 
