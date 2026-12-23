@@ -379,6 +379,8 @@ pub struct App {
     /// drawing at full speed until then (see `rest`)
     pub awake: f64,
     pub sounds: HashMap<Sfx, Sound>,
+    /// when a run was last heard, and how many cards have come in a hurry
+    pub rolled: (f64, u8),
     pub sound_rx: Option<Receiver<HashMap<Sfx, Vec<u8>>>>,
     pub events: Vec<(f64, Event)>,
     pub toasts: Vec<Toast>,
@@ -508,6 +510,7 @@ impl App {
             thumbs: None,
             tile_tex: None,
             sounds: HashMap::new(),
+            rolled: (-10.0, 0),
             sound_rx,
             events: vec![],
             toasts: vec![],
@@ -562,6 +565,20 @@ impl App {
                     self.sounds.insert(k, s);
                 }
             }
+        }
+    }
+
+    /// A card of a run. When they come quickly (Auto-complete, or fast fingers) the full
+    /// sound would pile up on itself, so a light rippling one takes over.
+    fn roll(&mut self, fx: Sfx) {
+        let (last, n) = self.rolled;
+        let gap = self.now - last;
+        if gap > 0.40 {
+            self.rolled = (self.now, 0);
+            self.sfx(fx);
+        } else if gap > 0.06 {
+            self.rolled = (self.now, (n + 1) % 128);
+            self.sfx(Sfx::Flurry(n));
         }
     }
 
@@ -1179,8 +1196,7 @@ impl App {
                 (Game::Klondike(st), Move::K(klondike::Move::Move { to, .. })) => {
                     let _ = st;
                     if to == klondike::To::Found {
-                        self.sfx(Sfx::Place(0));
-                        self.sfx(Sfx::Foundation(run.saturating_add(1)));
+                        self.roll(Sfx::Foundation(run.saturating_add(1)));
                         landed = sent_home;
                     } else {
                         self.sfx(Sfx::Place(0));
@@ -1190,13 +1206,10 @@ impl App {
                     }
                 }
                 (Game::Pyramid(_), Move::P(pyramid::Move::King(_))) => self.sfx(Sfx::Sweep),
-                (Game::Pyramid(_), _) => {
-                    self.sfx(Sfx::Sweep);
-                    self.sfx(Sfx::Pair(run.saturating_add(1)));
-                }
+                (Game::Pyramid(_), _) => self.roll(Sfx::Pair(run.saturating_add(1))),
                 (Game::Tripeaks(st), _) => {
-                    self.sfx(Sfx::Place(0));
-                    self.sfx(Sfx::Streak(st.streak.min(255) as u8));
+                    let n = st.streak.min(255) as u8;
+                    self.roll(Sfx::Streak(n));
                     if res.peak {
                         self.later(0.15, Event::Sound(Sfx::Peak));
                     }

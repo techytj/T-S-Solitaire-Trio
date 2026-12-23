@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.5" date="2026-12-23">
+      <description><p>The sound for being on a roll is shorter and blends with the cards, and Auto-complete has a light harp ripple of its own.</p></description>
+    </release>
     <release version="2.5.4" date="2026-12-22">
       <description><p>A new sound for being on a roll, played on a real harp and vibraphone. The web version no longer freezes when you turn the screen or start a game, and the game uses less power when nothing is moving.</p></description>
     </release>

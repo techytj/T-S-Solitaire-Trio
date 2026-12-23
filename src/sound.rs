@@ -21,6 +21,8 @@ pub enum Sfx {
     Sweep,
     Pair(u8),
     Streak(u8),
+    /// any of those three when the cards come thick and fast
+    Flurry(u8),
     Select,
     Invalid,
     Undo,
@@ -43,6 +45,7 @@ impl Sfx {
             Sfx::Foundation(n) => Sfx::Foundation(roll_step(n)),
             Sfx::Pair(n) => Sfx::Pair(roll_step(n)),
             Sfx::Streak(n) => Sfx::Streak(roll_step(n)),
+            Sfx::Flurry(n) => Sfx::Flurry(n % FLURRY.len() as u8),
             Sfx::Flip(n) => Sfx::Flip(n % TAKES),
             Sfx::Place(n) => Sfx::Place(n % TAKES),
             s => s,
@@ -70,6 +73,7 @@ impl Sfx {
         v.extend((1..=ROLL.len() as u8).map(Sfx::Foundation));
         v.extend((1..=ROLL.len() as u8).map(Sfx::Pair));
         v.extend((1..=ROLL.len() as u8).map(Sfx::Streak));
+        v.extend((0..FLURRY.len() as u8).map(Sfx::Flurry));
         v
     }
 }
@@ -210,26 +214,37 @@ const ROLL: [(&[i32], &[i32]); 20] = [
     (&[67], &[74, 76, 79]),
     (&[62, 69], &[57, 62, 66, 69, 74, 78, 81, 86]),
 ];
+/// The notes of a fast run, one a card: a harp rippling up and down through D,
+/// B minor, G and A.
+const FLURRY: [i32; 32] = [
+    62, 66, 69, 74, 78, 74, 69, 66, //
+    62, 66, 71, 74, 78, 74, 71, 66, //
+    62, 67, 71, 74, 79, 74, 71, 67, //
+    64, 69, 73, 76, 81, 76, 73, 69,
+];
 /// The entry for the n-th card in a row; a longer run goes round from the second half.
 fn roll_step(n: u8) -> u8 {
     if n <= 20 { n.max(1) } else { 11 + (n - 11) % 10 }
 }
 
-fn roll(s: &mut Synth, n: u8, level: f32) {
+/// `ring` scales how long the notes last: they're damped soon after they're played, as
+/// with a hand laid on the strings, so nothing hangs in the air between cards.
+fn roll(s: &mut Synth, n: u8, at: f32, level: f32, ring: f32) {
     // (sits just above the sound of the cards)
-    let level = level * 0.55;
+    let level = level * 0.46;
     let (vibes, harp) = ROLL[n as usize - 1];
     let big = harp.len() > 4;
+    let ring = ring * if big { 0.95 } else { 0.78 };
     for (i, &m) in vibes.iter().enumerate() {
-        s.pluck(0.004 + i as f32 * 0.02, VIBES, m, level * if big { 0.17 } else { 0.21 }, -0.18);
+        s.pluck(at + i as f32 * 0.010, VIBES, m, level * if big { 0.17 } else { 0.21 }, -0.18, ring);
     }
     // the harp rolls upwards, a touch unevenly, as a hand would
-    let gap = if big { 0.046 } else { 0.034 };
+    let gap = if big { 0.034 } else { 0.012 };
     for (i, &m) in harp.iter().enumerate() {
         let last = i + 1 == harp.len();
         let g = if last { 0.30 } else if big { 0.17 } else { 0.20 } * s.rng.range(0.92, 1.06);
-        let at = 0.008 + i as f32 * gap + s.rng.range(0.0, 0.005);
-        s.pluck(at, HARP, m, level * g, -0.30 + 0.75 * i as f32 / harp.len().max(2) as f32);
+        let at = at + 0.004 + i as f32 * gap + s.rng.range(0.0, 0.003);
+        s.pluck(at, HARP, m, level * g, -0.30 + 0.75 * i as f32 / harp.len().max(2) as f32, ring);
     }
 }
 
@@ -270,23 +285,33 @@ impl Synth {
         }
     }
     /// A recorded note, tuned from the nearest one there is; `pan` is -1 (left) to 1.
-    fn pluck(&mut self, t: f32, notes: Notes, midi: i32, gain: f32, pan: f32) {
+    /// It has faded away `ring` seconds after it's played.
+    #[allow(clippy::too_many_arguments)]
+    fn pluck(&mut self, t: f32, notes: Notes, midi: i32, gain: f32, pan: f32, ring: f32) {
         let Some(&(m, b)) = notes.iter().min_by_key(|(m, _)| (m - midi).abs()) else { return };
         let speed = 2f32.powf((midi - m) as f32 / 12.0);
         let at = |i: usize| b.get(i * 2..i * 2 + 2).map_or(0.0, |v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.0);
         let from = (t.max(0.0) * RATE_F) as usize;
-        let n = ((b.len() / 2) as f32 / speed) as usize;
+        let n = (((b.len() / 2) as f32 / speed) as usize).min((ring * RATE_F) as usize);
         self.ensure(from + n);
         self.real.resize(self.real.len().max(from + n), (0.0, 0.0));
+        let mut soft = 0.0;
         for i in 0..n {
             let p = i as f32 * speed;
             let (k, f) = (p as usize, p.fract());
             // a smooth curve through four samples keeps the top end clean
             let (a, b, c, d) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
             let v = (b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a)))) * gain;
+            // the finger's click is softened away, as the card makes that sound here, and
+            // the brightest edge taken off; then a smooth fall to nothing
+            let v = v * (i as f32 / (0.016 * RATE_F)).min(1.0).powf(1.5);
+            soft += (v - soft) * 0.36;
+            let v = soft;
+            let x = ((i as f32 / RATE_F - 0.05) / (ring - 0.05)).clamp(0.0, 1.0);
+            let v = v * (1.0 - x).powi(2) * (-2.2 * x).exp();
             self.real[from + i].0 += v;
             self.real[from + i].1 += v * pan;
-            self.wet[from + i] += v * 0.55; // the hall only: the note itself is in `real`
+            self.wet[from + i] += v * 0.16; // the hall only: the note itself is in `real`
         }
     }
     fn ensure(&mut self, n: usize) {
@@ -484,10 +509,30 @@ pub fn render(fx: Sfx) -> (Vec<f32>, Vec<f32>) {
             s.card(t, Card::Slide(2), 0.40, 1.0);
             s.card(t + 0.06, Card::Slide(5), 0.34, 0.97);
         }
-        // (the card itself is heard separately, in App::do_move)
-        Sfx::Foundation(n) => roll(&mut s, n, 0.62),
-        Sfx::Pair(n) => roll(&mut s, n, 0.85),
-        Sfx::Streak(n) => roll(&mut s, n, 1.0),
+        // The card and the notes are one sound: the card landing is the attack, and the
+        // notes grow out of it, so they start just after it touches the table.
+        Sfx::Foundation(n) => {
+            s.card(t, Card::Place(n), 0.55, 1.0);
+            roll(&mut s, n, 0.026, 0.62, 0.75);
+        }
+        Sfx::Pair(n) => {
+            s.card(t, Card::Slide(n), 0.40, 1.0);
+            s.card(t + 0.06, Card::Slide(n + 3), 0.34, 0.97);
+            roll(&mut s, n, 0.074, 0.85, 1.0);
+        }
+        Sfx::Streak(n) => {
+            s.card(t, Card::Place(n), 0.50, 1.02);
+            roll(&mut s, n, 0.026, 0.92, 1.0);
+        }
+        Sfx::Flurry(n) => {
+            // a light tap and a single note, gone before the next card or two; the beat
+            // is marked by a slightly firmer first note of each four
+            let k = s.rng.range(0.97, 1.05);
+            s.card(t, Card::Place(n), 0.29, k);
+            let g = if n % 4 == 0 { 0.150 } else { 0.125 };
+            let pan = (n % 8) as f32 / 7.0 * 0.6 - 0.3;
+            s.pluck(0.022, HARP, FLURRY[n as usize], g, pan, 0.36);
+        }
         Sfx::Select => {
             s.card(t, Card::Slide(1), 0.20, 1.0);
         }
@@ -674,7 +719,7 @@ mod tests {
     /// Card sounds start at once (no lag after a tap) and last long enough to be heard.
     #[test]
     fn card_sounds_are_prompt() {
-        for fx in [Sfx::Flip(0), Sfx::Flip(1), Sfx::Flip(2), Sfx::Flip(3), Sfx::Pick, Sfx::Place(0), Sfx::Place(1), Sfx::Place(2), Sfx::Place(3), Sfx::Undo, Sfx::Select, Sfx::Sweep, Sfx::Foundation(5), Sfx::Pair(3), Sfx::Streak(4), Sfx::Streak(20), Sfx::Slide, Sfx::Deal, Sfx::Shuffle, Sfx::Rewind] {
+        for fx in [Sfx::Flip(0), Sfx::Flip(1), Sfx::Flip(2), Sfx::Flip(3), Sfx::Pick, Sfx::Place(0), Sfx::Place(1), Sfx::Place(2), Sfx::Place(3), Sfx::Undo, Sfx::Select, Sfx::Sweep, Sfx::Foundation(5), Sfx::Pair(3), Sfx::Streak(4), Sfx::Streak(20), Sfx::Flurry(3), Sfx::Slide, Sfx::Deal, Sfx::Shuffle, Sfx::Rewind] {
             let (v, _) = render(fx);
             let peak = v.iter().fold(0f32, |m, x| m.max(x.abs()));
             let ms = |i: usize| i as f32 / RATE_F * 1000.0;
