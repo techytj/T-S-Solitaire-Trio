@@ -94,11 +94,6 @@ fn dirs() -> (PathBuf, Option<PathBuf>) {
     (PathBuf::from("."), None)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn file(slot: usize) -> PathBuf {
-    data_dir().join(name_of(slot) + ".json")
-}
-
 /// Up to this many people can play on one device, each with their own progress.
 pub const PLAYERS: usize = 3;
 
@@ -124,7 +119,12 @@ pub fn exists(slot: usize) -> bool {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_text(name: &str) -> Option<String> {
-    std::fs::read_to_string(data_dir().join(format!("{name}.json"))).ok()
+    match std::fs::read(data_dir().join(format!("{name}.json"))) {
+        Ok(b) => Some(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        // there, but unreadable: counts as damaged, not as "never played"
+        Err(_) => Some(String::new()),
+    }
 }
 
 /// Written beside it, then swapped in, so a crash never leaves a half-written file.
@@ -138,10 +138,24 @@ fn write_text(name: &str, text: &str) {
     }
 }
 
-/// Erases a player's progress for good.
 #[cfg(not(target_arch = "wasm32"))]
+fn remove_text(name: &str) {
+    let _ = std::fs::remove_file(data_dir().join(format!("{name}.json")));
+}
+
+/// Moves an entry aside exactly as it is, readable or not.
+#[cfg(not(target_arch = "wasm32"))]
+fn move_text(from: &str, to: &str) {
+    let dir = data_dir();
+    let _ = std::fs::rename(dir.join(format!("{from}.json")), dir.join(format!("{to}.json")));
+}
+
+/// Erases a player's progress for good, copies included.
 pub fn remove(slot: usize) {
-    let _ = std::fs::remove_file(file(slot));
+    let name = name_of(slot);
+    remove_text(&name);
+    remove_text(&(name.clone() + LAST_GOOD));
+    remove_text(&(name + DAMAGED));
 }
 
 // Web: progress lives in the browser's storage for this site
@@ -156,19 +170,58 @@ fn write_text(name: &str, text: &str) {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn remove(slot: usize) {
+fn remove_text(name: &str) {
     // (an empty entry counts as none)
-    write_text(&name_of(slot), "");
+    write_text(name, "");
 }
 
+#[cfg(target_arch = "wasm32")]
+fn move_text(from: &str, to: &str) {
+    if let Some(t) = read_text(from) {
+        write_text(to, &t);
+        remove_text(from);
+    }
+}
+
+/// Copy of the progress as it was the last time it loaded properly.
+const LAST_GOOD: &str = "-last-good";
+/// Progress that couldn't be read, kept as it was found.
+const DAMAGED: &str = "-damaged";
+
+fn parse(raw: &str) -> Option<Progress> {
+    serde_json::from_str(raw).ok()
+}
+
+/// A player's progress. If it's damaged it is set aside, never written over, and
+/// the last good copy takes its place.
 pub fn load(slot: usize) -> Progress {
-    let raw = read_text(&name_of(slot));
-    let Some(mut p) = raw.as_deref().and_then(|s| serde_json::from_str::<Progress>(s).ok()) else {
-        return Progress { system: tstrio_core::progress::SYSTEM, ..Default::default() };
+    let fresh = || Progress { system: tstrio_core::progress::SYSTEM, ..Default::default() };
+    let name = name_of(slot);
+    let good = name.clone() + LAST_GOOD;
+    let Some(mut raw) = read_text(&name) else { return fresh() };
+    let mut p = match parse(&raw) {
+        Some(p) => {
+            if read_text(&good).as_deref() != Some(raw.as_str()) {
+                write_text(&good, &raw);
+            }
+            p
+        }
+        None => {
+            move_text(&name, &(name.clone() + DAMAGED));
+            let copy = read_text(&good).and_then(|t| parse(&t).map(|p| (t, p)));
+            let Some((t, p)) = copy else {
+                let p = fresh();
+                save(slot, &p);
+                return p;
+            };
+            write_text(&name, &t);
+            raw = t;
+            p
+        }
     };
     if p.system < tstrio_core::progress::SYSTEM {
         // one-time reset to the new achievements and levels; keep a copy first
-        keep_backup(slot, raw.as_deref().unwrap_or_default());
+        keep_backup(slot, &raw);
         p.reset_if_old();
         save(slot, &p);
     }
@@ -211,4 +264,50 @@ pub fn saved_obj(p: &Progress) -> Option<Saved> {
 
 pub fn set_saved_obj(p: &mut Progress, s: Option<&Saved>) {
     p.saved_obj = s.and_then(|s| serde_json::to_value(s).ok());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One test, as they'd share the TSTRIO_DATA_DIR setting.
+    #[test]
+    fn damaged_progress_is_kept_and_the_last_good_copy_used() {
+        let dir = std::env::temp_dir().join(format!("tstrio-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::env::set_var("TSTRIO_DATA_DIR", &dir);
+        let path = |n: &str| dir.join(format!("{n}.json"));
+        let named = |n: &str| Progress { name: n.into(), ..load(2) };
+
+        // never played: nothing is written
+        assert!(!exists(1));
+        load(1);
+        assert!(!exists(1) && !path("progress-2-damaged").exists());
+
+        // a good save is copied when it loads
+        save(0, &named("Ann"));
+        assert_eq!(load(0).name, "Ann");
+        assert!(path("progress-last-good").exists());
+
+        // cut short, emptied, or not even text: the copy takes over, the damaged file is kept
+        for bad in [&b"{\"name\":\"An"[..], b"", b"\0\0\xff\xfe"] {
+            std::fs::write(path("progress"), bad).unwrap();
+            assert!(exists(0));
+            assert_eq!(load(0).name, "Ann");
+            assert_eq!(std::fs::read(path("progress-damaged")).unwrap(), bad);
+            assert_eq!(load(0).name, "Ann", "put back for the next start");
+        }
+
+        // no good copy: a fresh start, with the damaged file still kept
+        std::fs::write(path("progress-2"), "oops").unwrap();
+        assert_eq!(load(1).name, "");
+        assert_eq!(std::fs::read(path("progress-2-damaged")).unwrap(), b"oops");
+
+        // erasing a player erases the copies too
+        remove(0);
+        assert!(!exists(0) && !path("progress-last-good").exists() && !path("progress-damaged").exists());
+
+        std::env::remove_var("TSTRIO_DATA_DIR");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

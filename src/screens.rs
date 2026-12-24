@@ -1446,7 +1446,7 @@ impl App {
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Next board", Some(Icon::Play), Style::Gold) {
                 *act = Some(Act::NextRound);
             }
-        } else if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Play again", Some(Icon::Play), Style::Gold) {
+        } else if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "New deal", Some(Icon::Play), Style::Gold) {
             *act = Some(Act::Play(info.kind, self.prog.difficulty(info.kind)));
         }
     }

@@ -223,8 +223,9 @@ Longer runs go round again from step 11. Cards less than 0.4 s apart (Auto-compl
 - Both (and the old `--selftest` / `--shot`) start with empty progress and never save,
   so your real progress file is never touched.
 - A normal start uses the same progress file as the installed game
-  (`~/.local/share/tstrio/progress.json`). If it can't be read, the game starts with
-  empty progress and saves that over it, so keep `Progress` changes backward compatible
+  (`~/.local/share/tstrio/progress.json`). If it can't be read, it is set
+  aside as `progress-damaged.json` and `progress-last-good.json` (copied each time progress loads properly) takes
+  its place, or empty progress if there is none (`store.rs` `load`). Still keep `Progress` changes backward compatible
   (`#[serde(default)]`) or set `TSTRIO_DATA_DIR` while developing.
 - macroquad has no "open without focus" option, so the `--screenshot` window takes focus briefly.
 

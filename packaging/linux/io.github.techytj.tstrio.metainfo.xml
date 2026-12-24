@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.5.6" date="2026-12-24">
+      <description><p>Damaged progress is no longer lost: the game goes back to your last good save. The button after a win now says New deal, which is what it does.</p></description>
+    </release>
     <release version="2.5.5" date="2026-12-23">
       <description><p>The sound for being on a roll is shorter and blends with the cards, and Auto-complete has a light harp ripple of its own.</p></description>
     </release>
