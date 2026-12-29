@@ -43,7 +43,7 @@ pub(crate) enum Act {
     NextRound,
     /// back to the home screen with the daily challenges calendar open on this day
     Challenges(Date),
-    Resume,
+    Resume(GameKind),
     Home,
     Open(Modal),
     /// web: put the game on the device
@@ -87,13 +87,13 @@ fn subtitle(g: &Game) -> String {
 impl App {
     pub(crate) fn apply(&mut self, a: Act) {
         match a {
-            Act::Play(k, d) if self.game_in_progress() => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
+            Act::Play(k, d) if self.game_in_progress(k) => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
             Act::Obj(o) if self.other_obj_in_progress(&o).is_some() => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
             Act::Play(k, d) | Act::PlayNow(k, d) => self.new_game(k, d, None),
             Act::Obj(o) | Act::ObjNow(o) => self.start_objective(o),
             Act::Restart => self.restart(),
             Act::NextRound => self.next_round(),
-            Act::Resume => self.resume(),
+            Act::Resume(k) => self.resume(k),
             Act::Home => self.go_home(),
             Act::Challenges(d) => {
                 self.go_home();
@@ -613,7 +613,7 @@ impl App {
             Modal::Rescue => keep &= self.rescue_body(&mut act),
             Modal::ConfirmNew(choice) => {
                 let cur = match choice {
-                    NewChoice::Play(..) => self.free_in_progress(),
+                    NewChoice::Play(k, _) => Some(*k),
                     NewChoice::Obj(o) => self.other_obj_in_progress(o),
                 };
                 let (r, close) = self.dialog("Leave this game?", 460.0, 250.0, true);

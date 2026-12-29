@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.2" date="2026-12-29">
+      <description><p>Klondike, Pyramid and TriPeaks each keep their own game in progress, so you can switch between them without ending one.</p></description>
+    </release>
     <release version="2.6.1" date="2026-12-29">
       <description><p>The light that shows how close you are to the next level now runs round the level itself, not the whole card. The top corner shows just your name.</p></description>
     </release>

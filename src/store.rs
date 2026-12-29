@@ -2,7 +2,7 @@
 //! progress) as JSON in the user's data folder.
 
 use tstrio_core::progress::Progress;
-use tstrio_core::Game;
+use tstrio_core::{Game, GameKind};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -229,10 +229,18 @@ pub fn load(slot: usize) -> Progress {
     if p.settings.back == "aurora" {
         p.settings.back = "trio".into();
     }
-    // older saves kept a daily game in the free-play slot: move it to its own
-    if p.saved_obj.is_none() && saved_game(&p).is_some_and(|s| s.daily.is_some()) {
-        p.saved_obj = p.saved.take();
+    // older saves had one place for the game in progress, whichever it was: move it to its own
+    if let Some(v) = p.saved.take() {
+        if let Ok(s) = serde_json::from_value::<Saved>(v.clone()) {
+            if s.daily.is_none() {
+                p.saved_games.entry(s.game.kind()).or_insert(v);
+            } else if p.saved_obj.is_none() {
+                p.saved_obj = Some(v);
+            }
+        }
     }
+    // (one that can't be read couldn't be continued either)
+    p.saved_games.retain(|_, v| serde_json::from_value::<Saved>(v.clone()).is_ok());
     p
 }
 
@@ -249,12 +257,16 @@ pub fn save(slot: usize, p: &Progress) {
     }
 }
 
-pub fn saved_game(p: &Progress) -> Option<Saved> {
-    p.saved.clone().and_then(|v| serde_json::from_value(v).ok())
+/// The free-play game in progress in game `k` (each game keeps its own).
+pub fn saved_game(p: &Progress, k: GameKind) -> Option<Saved> {
+    p.saved_games.get(&k).cloned().and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub fn set_saved(p: &mut Progress, s: Option<&Saved>) {
-    p.saved = s.and_then(|s| serde_json::to_value(s).ok());
+pub fn set_saved(p: &mut Progress, k: GameKind, s: Option<&Saved>) {
+    match s.and_then(|s| serde_json::to_value(s).ok()) {
+        Some(v) => p.saved_games.insert(k, v),
+        None => p.saved_games.remove(&k),
+    };
 }
 
 /// The daily challenge or event stage in progress (its own slot).
@@ -306,6 +318,14 @@ mod tests {
         // erasing a player erases the copies too
         remove(0);
         assert!(!exists(0) && !path("progress-last-good").exists() && !path("progress-damaged").exists());
+
+        // the one game in progress of an older version goes to its own game's place
+        let (game, _) = Game::new(GameKind::Pyramid, 7, tstrio_core::Difficulty::Easy);
+        let old = serde_json::json!({ "game": game, "elapsed": 12.0, "daily": null, "started": true });
+        save(0, &Progress { saved: Some(old), ..named("Ann") });
+        let p = load(0);
+        assert!(p.saved.is_none() && saved_game(&p, GameKind::Klondike).is_none());
+        assert!(saved_game(&p, GameKind::Pyramid).is_some_and(|s| s.started && s.elapsed == 12.0));
 
         std::env::remove_var("TSTRIO_DATA_DIR");
         let _ = std::fs::remove_dir_all(&dir);

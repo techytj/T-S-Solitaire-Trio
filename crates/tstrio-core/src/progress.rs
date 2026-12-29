@@ -145,8 +145,11 @@ pub struct Progress {
     pub achievements: BTreeMap<String, u64>,
     /// date key -> game -> record
     pub daily: BTreeMap<String, BTreeMap<GameKind, DailyRecord>>,
-    /// JSON of the game in progress, so it can be resumed.
+    /// Where versions up to 2.6.1 kept their one game in progress (moved on loading).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub saved: Option<serde_json::Value>,
+    /// JSON of the free-play game in progress in each game, so each can be resumed.
+    pub saved_games: BTreeMap<GameKind, serde_json::Value>,
     /// JSON of the daily challenge or event stage in progress, kept apart from
     /// the free-play game so neither one ends the other.
     pub saved_obj: Option<serde_json::Value>,

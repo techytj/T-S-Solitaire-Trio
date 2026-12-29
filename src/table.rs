@@ -784,7 +784,7 @@ impl App {
                         let kind = match scene.as_str() {
                             "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -888,6 +888,51 @@ impl App {
                                     p.elapsed_base = 154.0;
                                     self.dirty = true;
                                     self.later(0.1, Event::Finish);
+                                }
+                                // Klondike, then Pyramid, then back: neither game ends the other
+                                "switch" => {
+                                    use crate::screens::Act;
+                                    let deal = |s: &mut App, a: Act| {
+                                        s.apply(a);
+                                        assert!(s.modal.is_none(), "no warning when nothing would end");
+                                        while let Some(p) = &mut s.pending {
+                                            p.t0 = f64::NEG_INFINITY; // (no pause for the shuffle)
+                                            s.poll_pending();
+                                            std::thread::sleep(std::time::Duration::from_millis(5));
+                                        }
+                                        s.modal = None; // (How to play, the first time)
+                                    };
+                                    let board = |s: &App| format!("{:?}", s.play.as_ref().unwrap().game);
+                                    let (k, y) = (GameKind::Klondike, GameKind::Pyramid);
+                                    for g in [k, y] {
+                                        self.prog.stats.entry(g).or_default().streak = 3; // (a loss ends a streak)
+                                    }
+                                    self.modal = None;
+                                    let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                    self.do_move(m, true, true);
+                                    let first = board(self);
+                                    self.go_home();
+                                    deal(self, Act::Play(y, Difficulty::Easy));
+                                    let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                    self.do_move(m, true, true);
+                                    let second = board(self);
+                                    self.go_home();
+                                    self.apply(Act::Resume(k));
+                                    assert!(board(self) == first && self.play.as_ref().unwrap().history.len() == 1, "Klondike is as it was left");
+                                    self.go_home();
+                                    self.apply(Act::Resume(y));
+                                    assert!(board(self) == second, "Pyramid is as it was left");
+                                    assert!(self.prog.stats(k).streak == 3 && self.prog.stats(y).streak == 3, "nothing counts as a loss");
+                                    // a new Klondike does end the saved one: ask first, then count the loss
+                                    self.apply(Act::Play(k, Difficulty::Easy));
+                                    assert!(matches!(self.modal, Some(Modal::ConfirmNew(_))), "asks before ending a game");
+                                    self.modal = None;
+                                    deal(self, Act::PlayNow(k, Difficulty::Easy));
+                                    assert!(self.prog.stats(k).streak == 0 && self.prog.stats(y).streak == 3, "a loss in Klondike only");
+                                    assert!(self.prog.saved_games.contains_key(&y), "Pyramid is still waiting");
+                                    self.go_home();
+                                    self.lobby_sel = 1;
+                                    println!("switch check passed");
                                 }
                                 // Retry on the first board, then on the second
                                 "retry" => {

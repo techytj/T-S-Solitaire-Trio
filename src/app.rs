@@ -625,7 +625,7 @@ impl App {
     }
 
     pub fn persist(&mut self) {
-        let Some(is_obj) = self.play.as_ref().map(|p| p.obj.is_some()) else {
+        let Some((kind, is_obj)) = self.play.as_ref().map(|p| (p.kind(), p.obj.is_some())) else {
             if self.script.is_none() {
                 store::save(self.slot, &self.prog);
             }
@@ -646,11 +646,11 @@ impl App {
             hints: p.hints,
             feats: p.feats.clone(),
         });
-        // free play and daily goals each keep their own game in progress
+        // each game keeps its own game in progress, and so do the daily goals
         if is_obj {
             store::set_saved_obj(&mut self.prog, saved.as_ref());
         } else {
-            store::set_saved(&mut self.prog, saved.as_ref());
+            store::set_saved(&mut self.prog, kind, saved.as_ref());
         }
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
@@ -717,17 +717,12 @@ impl App {
 
     // ---------- starting and leaving games ----------
 
-    /// A free-play game has been started (a move made) and not finished, on
+    /// A free-play game of `k` has been started (a move made) and not finished, on
     /// screen or saved. Daily challenges and events never count here.
-    pub fn game_in_progress(&self) -> bool {
-        self.free_in_progress().is_some()
-    }
-
-    /// The kind of the free-play game in progress, if any.
-    pub fn free_in_progress(&self) -> Option<GameKind> {
-        match self.play.as_ref().filter(|p| p.obj.is_none()) {
-            Some(p) => (p.started && !p.finished).then(|| p.kind()),
-            None => store::saved_game(&self.prog).filter(|s| s.started).map(|s| s.game.kind()),
+    pub fn game_in_progress(&self, k: GameKind) -> bool {
+        match self.play.as_ref().filter(|p| p.obj.is_none() && p.kind() == k) {
+            Some(p) => p.started && !p.finished,
+            None => store::saved_game(&self.prog, k).is_some_and(|s| s.started),
         }
     }
 
@@ -749,6 +744,26 @@ impl App {
                 self.bank_vegas();
             }
         }
+    }
+
+    /// The same for a free-play game of `k` that is saved, not on screen.
+    fn abandon_saved(&mut self, k: GameKind) {
+        let Some(sv) = store::saved_game(&self.prog, k) else { return };
+        if sv.started {
+            self.prog.record_result(k, false, sv.elapsed.round() as u32, sv.game.score());
+            if let Game::Klondike(st) = &sv.game {
+                if st.scoring == klondike::Scoring::Cumulative {
+                    self.prog.vegas_bank += st.score as i64;
+                }
+            }
+        }
+        store::set_saved(&mut self.prog, k, None);
+    }
+
+    /// The game on screen is kept in the same place as this one would be: the daily goals
+    /// share one, and each game has its own for free play.
+    fn same_slot(&self, k: GameKind, goal: bool) -> bool {
+        self.play.as_ref().is_some_and(|p| p.obj.is_some() == goal && (goal || p.kind() == k))
     }
 
     /// Cumulative Vegas: carry this Klondike game's money into the bank.
@@ -787,12 +802,14 @@ impl App {
         } else {
             self.prog.boards(kind)
         };
-        // a free-play game and a daily goal are kept apart: switching between
-        // them saves the one on screen instead of ending it
-        let same_slot = self.play.as_ref().is_some_and(|p| p.obj.is_some() == obj.is_some());
-        if same_slot {
+        // the three games and the daily goals are kept apart: switching between them
+        // saves the one on screen instead of ending it
+        if self.same_slot(kind, obj.is_some()) {
             self.abandon_current();
         } else {
+            if obj.is_none() {
+                self.abandon_saved(kind);
+            }
             if let Some(p) = &mut self.play {
                 p.pause(self.now);
             }
@@ -882,15 +899,15 @@ impl App {
         }
     }
 
-    /// Carries on with the saved free-play game.
-    pub fn resume(&mut self) {
-        let Some(sv) = store::saved_game(&self.prog) else { return };
+    /// Carries on with the saved free-play game of `k`.
+    pub fn resume(&mut self, k: GameKind) {
+        let Some(sv) = store::saved_game(&self.prog, k) else { return };
         self.resume_from(sv);
     }
 
     fn resume_from(&mut self, sv: Saved) {
-        // the game on screen belongs to the other slot: save it before switching
-        let switching = self.play.as_ref().is_some_and(|p| !p.finished && p.obj.is_some() != sv.daily.is_some());
+        // the game on screen is kept somewhere else: save it before switching
+        let switching = self.play.as_ref().is_some_and(|p| !p.finished) && !self.same_slot(sv.game.kind(), sv.daily.is_some());
         if switching {
             if let Some(p) = &mut self.play {
                 p.pause(self.now);
@@ -1548,7 +1565,7 @@ impl App {
         if has_obj {
             store::set_saved_obj(&mut self.prog, None);
         } else {
-            store::set_saved(&mut self.prog, None);
+            store::set_saved(&mut self.prog, kind, None);
         }
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
@@ -1762,10 +1779,6 @@ impl App {
         if !self.do_move(mv, true, false) {
             self.sfx(Sfx::Invalid);
         }
-    }
-
-    pub fn saved(&self) -> Option<Saved> {
-        store::saved_game(&self.prog)
     }
 
     pub fn reset_progress(&mut self) {

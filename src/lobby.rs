@@ -107,13 +107,13 @@ impl App {
 
     /// The card in front has a game waiting to be continued.
     fn waiting(&self) -> bool {
-        self.saved().is_some_and(|s| kind_index(s.game.kind()) == self.lobby_sel)
+        self.prog.saved_games.contains_key(&GameKind::ALL[self.lobby_sel])
     }
 
     /// What the Play button does: carry on, or deal at the level last played.
     fn play_act(&self) -> Act {
         let k = GameKind::ALL[self.lobby_sel];
-        if self.waiting() { Act::Resume } else { Act::Play(k, self.prog.difficulty(k)) }
+        if self.waiting() { Act::Resume(k) } else { Act::Play(k, self.prog.difficulty(k)) }
     }
 
     pub(crate) fn panel(&self, r: Rect, hov: bool) {
