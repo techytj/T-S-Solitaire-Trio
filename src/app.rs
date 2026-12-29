@@ -349,10 +349,8 @@ pub struct CheckStep {
 /// A home card ready to draw: its picture, which has the player's level written on it.
 pub struct HomeCard {
     pub tex: Texture2D,
-    /// the empty plate the level goes on
+    /// the empty plate the level goes on, with its frame unlit
     plate: Vec<u8>,
-    /// the rim without its light, in strips
-    rim: [Vec<u8>; 4],
     /// the level and XP shown there now (level 0: none yet)
     shown: (u32, u64),
 }
@@ -361,8 +359,8 @@ impl HomeCard {
     fn new(px: &[u8], w: u32) -> HomeCard {
         let [x, y, pw, ph] = art::plate_at(w);
         let h = crate::work::tile_h(w);
-        let cut = |[x, y, cw, ch]: [u32; 4]| -> Vec<u8> { (y..y + ch).flat_map(|row| &px[((row * w + x) * 4) as usize..((row * w + x + cw) * 4) as usize]).copied().collect() };
-        HomeCard { tex: art::texture_of(px, w, h), plate: cut([x, y, pw, ph]), rim: art::rim_strips(w, h).map(cut), shown: (0, 0) }
+        let plate = (y..y + ph).flat_map(|row| &px[((row * w + x) * 4) as usize..((row * w + x + pw) * 4) as usize]).copied().collect();
+        HomeCard { tex: art::texture_of(px, w, h), plate, shown: (0, 0) }
     }
 }
 
@@ -1816,8 +1814,8 @@ impl App {
         }
     }
 
-    /// Writes the player's level in each game onto its home card, and lights its rim as far
-    /// as they are towards the next one. Done once, when it changes, so that showing it
+    /// Writes the player's level in each game onto its home card, and lights the frame round
+    /// it as far as they are towards the next one. Done once, when it changes, so that showing it
     /// costs nothing.
     pub fn engrave_levels(&mut self) {
         let Some((px, cards)) = &mut self.tile_tex else { return };
@@ -1827,20 +1825,13 @@ impl App {
             if was == card.shown {
                 continue;
             }
-            let (cw, ch) = (*px, crate::work::tile_h(*px));
             let colour = [[70.0, 150.0, 255.0], [255.0, 122.0, 50.0], [50.0, 235.0, 150.0]][crate::screens::kind_index(k)];
             let done = lv.into as f32 / lv.need.max(1) as f32;
-            for (at, strip) in art::rim_strips(cw, ch).into_iter().zip(&card.rim) {
-                let bytes = art::light_rim(strip, at, (cw, ch), done, colour, self.ui.u);
-                card.tex.update_part(&Image { bytes, width: at[2] as u16, height: at[3] as u16 }, at[0] as i32, at[1] as i32, at[2] as i32, at[3] as i32);
-            }
-            if was.0 == lv.level {
-                continue;
-            }
-            let n = lv.level;
-            let [x, y, w, h] = art::plate_at(*px);
+            let at = art::plate_at(*px);
+            let [x, y, w, h] = at;
+            let lit = art::light_frame(&card.plate, at, *px, done, colour, self.ui.u);
             // (small cards get bigger writing)
-            let bytes = art::engrave(&card.plate, w, h, n, (*px as f32 * 0.049).max(11.0 * self.ui.u));
+            let bytes = art::engrave(&lit, w, h, lv.level, (*px as f32 * 0.049).max(11.0 * self.ui.u));
             card.tex.update_part(&Image { bytes, width: w as u16, height: h as u16 }, x as i32, y as i32, w as i32, h as i32);
         }
     }

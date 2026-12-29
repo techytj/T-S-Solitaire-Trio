@@ -534,10 +534,11 @@ pub fn home_cards(w: u32, h: u32) -> Vec<Vec<u8>> {
     (0..3).map(|k| home_card(k, w, h)).collect()
 }
 
-/// A home card's level plate on a card picture `w` wide: x, y, width, height.
+/// A home card's level plate with its gold frame, on a card picture `w` wide: x, y, width,
+/// height.
 pub fn plate_at(w: u32) -> [u32; 4] {
     let f = |v: f32| (w as f32 * v).round() as u32;
-    [f(0.31), f(0.267), f(0.38), f(0.063)]
+    [f(0.27), f(0.2325), f(0.46), f(0.133)]
 }
 
 /// The letters of the level plates, drawn ahead of time (packaging/art/level_letters.py):
@@ -553,7 +554,7 @@ pub fn engrave(plate: &[u8], w: u32, h: u32, level: u32, size: f32) -> Vec<u8> {
     use macroquad::texture::Image;
     let strip = Image::from_file_with_format(LETTERS, Some(macroquad::prelude::ImageFormat::Png)).expect("valid built-in picture");
     let width = |t: &str| t.chars().map(|c| LETTER_W.iter().find(|l| l.0 == c).map_or(24, |l| l.1)).sum::<usize>();
-    let room = w as f32 * 0.92 - 1.0;
+    let room = w as f32 * 0.76 - 1.0;
     let (mut text, mut k) = (format!("LEVEL {level}"), size / 80.0);
     if width(&text) as f32 * k > room {
         text = format!("LV {level}");
@@ -594,34 +595,33 @@ pub fn engrave(plate: &[u8], w: u32, h: u32, level: u32, size: f32) -> Vec<u8> {
     out
 }
 
-/// The four strips of a home card (x, y, width, height) that hold its rim.
-pub fn rim_strips(w: u32, h: u32) -> [[u32; 4]; 4] {
-    let d = (w as f32 * 0.056).ceil() as u32;
-    [[0, 0, w, d], [0, h - d, w, d], [0, d, d, h - 2 * d], [w - d, d, d, h - 2 * d]]
-}
-
-/// The way to the next level, on one strip of the rim: a channel cut into the gold all the
-/// way round the card, filled with light from the top centre clockwise up to `done` (0-1).
-/// `card` is the picture's size, `thin` the least half-width of the channel in pixels.
-pub fn light_rim(strip: &[u8], at: [u32; 4], card: (u32, u32), done: f32, colour: [f32; 3], thin: f32) -> Vec<u8> {
+/// The way to the next level, on the level plate (`plate`, cut out at `at`): a channel cut
+/// into its gold frame (darker gold), filled with light from the top centre clockwise up to `done` (0-1).
+/// `card` is the card picture's width, `thin` the least half-width of the channel in pixels.
+pub fn light_frame(plate: &[u8], at: [u32; 4], card: u32, done: f32, colour: [f32; 3], thin: f32) -> Vec<u8> {
     use std::f32::consts::FRAC_PI_2;
-    let k = card.0 as f32 / 300.0;
-    // the middle of the rim (see BOTTOM in home_cards.py), as a rounded rectangle
-    let (cx, cy) = (150.0 * k, 197.5 * k);
-    let (hw, hh, rad) = (145.5 * k, 193.0 * k, 16.5 * k);
+    let k = card as f32 / 300.0;
+    // the middle of the frame (the level plate in home_cards.py), as a rounded rectangle
+    let (cx, cy) = (150.0 * k, 89.8 * k);
+    let (hw, hh, rad) = (59.0 * k, 11.3 * k, 11.3 * k);
     let (sx, sy) = (hw - rad, hh - rad);
     let arc = rad * FRAC_PI_2;
     let round = 4.0 * (sx + sy + arc);
     let end = done.clamp(0.0, 1.0) * round;
-    let half = (1.25 * k).max(thin);
-    let reach = 5.5 * k + half;
+    let half = (1.1 * k).max(thin);
+    let reach = 3.6 * k + half;
     let [x0, y0, w, _] = at;
-    let mut out = strip.to_vec();
+    let mut out = plate.to_vec();
     for (i, p) in out.chunks_exact_mut(4).enumerate() {
         let (x, y) = ((x0 + i as u32 % w) as f32 + 0.5 - cx, (y0 + i as u32 / w) as f32 + 0.5 - cy);
         let (qx, qy) = (x.abs() - sx, y.abs() - sy);
         let d = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad).abs();
         if d > reach || p[3] == 0 {
+            continue;
+        }
+        // the light runs under the gold bead at each end
+        let bead = ((x.abs() - 61.5 * k).hypot(y) - 3.0 * k + 0.5).clamp(0.0, 1.0);
+        if bead == 0.0 {
             continue;
         }
         // how far round the nearest point of the channel is
@@ -641,7 +641,7 @@ pub fn light_rim(strip: &[u8], at: [u32; 4], card: (u32, u32), done: f32, colour
         let cut = (half + 0.5 - d).clamp(0.0, 1.0);
         let mut c = [p[0] as f32, p[1] as f32, p[2] as f32];
         for v in &mut c {
-            *v *= 1.0 - 0.80 * cut;
+            *v *= 1.0 - 0.42 * cut;
         }
         if end > 0.0 {
             // light: a pale core, its colour round it and a soft spill over the gold
@@ -658,7 +658,7 @@ pub fn light_rim(strip: &[u8], at: [u32; 4], card: (u32, u32), done: f32, colour
             }
         }
         for j in 0..3 {
-            p[j] = c[j] as u8;
+            p[j] = (p[j] as f32 + (c[j] - p[j] as f32) * bead) as u8;
         }
     }
     out
@@ -948,28 +948,26 @@ mod home_cards {
         }
     }
 
-    /// The rim fills clockwise from the top centre and is dark past the end.
+    /// The level's frame fills clockwise from the top centre and is dark past the end.
     #[test]
-    fn rim_fills_clockwise() {
-        for (w, h) in [(170u32, 227u32), (465, 620), (900, 1200)] {
-            let strips = super::rim_strips(w, h);
-            // brightness of the channel at: top right of centre, right, bottom, left, top left of centre
+    fn frame_fills_clockwise() {
+        for w in [170u32, 465, 900] {
+            let at = super::plate_at(w);
+            let gold = [150, 110, 40, 255].repeat((at[2] * at[3]) as usize);
+            // brightness of the channel at: top right, lower right, bottom left, top left
             let look = |done: f32| {
                 let k = w as f32 / 300.0;
-                [(200.0, 4.5), (295.5, 200.0), (150.0, 390.5), (4.5, 200.0), (100.0, 4.5)].map(|(x, y): (f32, f32)| {
-                    let (x, y) = ((x * k) as u32, (y * k) as u32);
-                    let at = *strips.iter().find(|s| x >= s[0] && x < s[0] + s[2] && y >= s[1] && y < s[1] + s[3]).expect("the rim is in a strip");
-                    let gold = [150, 110, 40, 255].repeat((at[2] * at[3]) as usize);
-                    let px = super::light_rim(&gold, at, (w, h), done, [80.0, 150.0, 255.0], 1.0);
-                    px[(((y - at[1]) * at[2] + x - at[0]) * 4 + 2) as usize] > 150
+                let px = super::light_frame(&gold, at, w, done, [80.0, 150.0, 255.0], 1.0);
+                [(180.0, 78.5), (180.0, 101.1), (120.0, 101.1), (120.0, 78.5)].map(|(x, y): (f32, f32)| {
+                    let (x, y) = ((x * k) as u32 - at[0], (y * k) as u32 - at[1]);
+                    px[((y * at[2] + x) * 4 + 2) as usize] > 150
                 })
             };
-            assert_eq!(look(0.0), [false; 5]);
-            assert_eq!(look(0.15), [true, false, false, false, false]);
-            assert_eq!(look(0.4), [true, true, false, false, false]);
-            assert_eq!(look(0.6), [true, true, true, false, false]);
-            assert_eq!(look(0.85), [true, true, true, true, false]);
-            assert_eq!(look(1.0), [true; 5]);
+            assert_eq!(look(0.0), [false; 4]);
+            assert_eq!(look(0.2), [true, false, false, false]);
+            assert_eq!(look(0.48), [true, true, false, false]);
+            assert_eq!(look(0.7), [true, true, true, false]);
+            assert_eq!(look(1.0), [true; 4]);
         }
     }
 }

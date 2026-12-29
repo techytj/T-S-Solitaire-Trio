@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.1" date="2026-12-29">
+      <description><p>The light that shows how close you are to the next level now runs round the level itself, not the whole card. The top corner shows just your name.</p></description>
+    </release>
     <release version="2.6.0" date="2026-12-28">
       <description><p>A whole new look: every card, button and panel is modelled in 3D, with gold, enamel and lacquer. Each game now has its own level, shown on its home card with a glowing edge that fills as you near the next one. Daily challenges have a Retry button.</p></description>
     </release>

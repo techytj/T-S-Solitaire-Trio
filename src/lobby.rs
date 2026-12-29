@@ -414,11 +414,10 @@ impl App {
         if self.press(pr) {
             *act = Some(Act::Players);
         }
-        self.avatar(pr.x + 38.0, pr.y + 36.0, 22.0, self.slot, &self.prog.name);
-        let name = self.fit(&self.player_name(), 170.0, 17.0);
-        self.ui.text(&name, pr.x + 72.0, pr.y + 15.0, 17.0, Weight::Semi, TEXT);
+        let name = self.fit(&self.player_name(), 220.0, 17.0);
+        self.ui.text(&name, pr.x + 20.0, pr.y + 15.0, 17.0, Weight::Semi, TEXT);
         let wins: u32 = GameKind::ALL.iter().map(|&g| self.prog.stats(g).won).sum();
-        self.ui.text(&format!("{} won · {} victories", fmt_num(wins as i64), self.unlocked()), pr.x + 72.0, pr.y + 39.0, 13.0, Weight::Medium, MUTED);
+        self.ui.text(&format!("{} won · {} victories", fmt_num(wins as i64), self.unlocked()), pr.x + 20.0, pr.y + 39.0, 13.0, Weight::Medium, MUTED);
         self.ui.icon(Icon::ChevR, pr.right() - 34.0, pr.y + 27.0, 18.0, MUTED);
 
         let gap = 12.0;
@@ -515,14 +514,12 @@ impl App {
     // ---------- getting around ----------
 
     fn player_chip(&mut self, right: f32, cy: f32, r: f32, act: &mut Option<Act>) {
-        let cx = right - r - 4.0;
         let name = self.fit(&self.player_name(), 104.0, 14.0);
         let nw = self.ui.measure(&name, 14.0, Weight::Semi);
-        let q = Rect::new(cx - r - nw - 26.0, cy - r - 6.0, nw + 2.0 * r + 34.0, 2.0 * r + 12.0);
+        let q = Rect::new(right - nw - 40.0, cy - r - 2.0, nw + 40.0, 2.0 * r + 4.0);
         let hov = self.ui.hover(q);
         self.ui.plate(q, q.h / 2.0, 1.0, hov);
-        self.ui.text(&name, q.x + 14.0, cy - 9.0, 14.0, Weight::Semi, TEXT);
-        self.avatar(cx, cy, r, self.slot, &self.prog.name);
+        self.ui.text(&name, q.x + 20.0, cy - 9.0, 14.0, Weight::Semi, TEXT);
         if hov {
             self.ui.hand = true;
         }
