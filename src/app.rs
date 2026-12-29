@@ -346,6 +346,12 @@ pub struct CheckStep {
     pub detail: String,
 }
 
+/// How many times longer than a normal move a card gets to leave the table, `dist` away:
+/// the pace of a normal move of three and a half cards, within reason.
+fn exit_stretch(dist: f32, card: f32) -> f64 {
+    (dist / (3.5 * card.max(1.0))).clamp(1.0, 2.8) as f64
+}
+
 /// A home card ready to draw: its picture, which has the player's level written on it.
 pub struct HomeCard {
     pub tex: Texture2D,
@@ -1119,7 +1125,8 @@ impl App {
         if self.dirty && now >= self.celebrating_until {
             if let Some(p) = &self.play {
                 let (pos, _) = layout::layout(&p.game, &self.geo);
-                let dur = self.motion();
+                let base = self.motion();
+                let (card, edge) = (self.geo.w, self.geo.width);
                 for (id, cp) in pos.iter().enumerate() {
                     let t = self.target_of(cp);
                     let instant = self.instant;
@@ -1130,6 +1137,10 @@ impl App {
                         v.anim = None;
                         v.target = t;
                     } else if v.target != t {
+                        // a matched pair leaves the table (or Undo brings it back): much
+                        // further than other moves, so it gets longer to look as calm
+                        let far = t.x > edge || v.target.x > edge;
+                        let dur = if far { base * exit_stretch((t.x - v.cur.x).hypot(t.y - v.cur.y), card) } else { base };
                         v.anim = Some(Anim { from: v.cur, to: t, t0: now, dur });
                         v.target = t;
                     }

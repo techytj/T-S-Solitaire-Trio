@@ -782,7 +782,7 @@ impl App {
                             self.prog.stats.entry(GameKind::Klondike).or_default().won = 48;
                         }
                         let kind = match scene.as_str() {
-                            "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
+                            "pyramid" | "pair" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
                             "klondike" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
@@ -888,6 +888,24 @@ impl App {
                                     p.elapsed_base = 154.0;
                                     self.dirty = true;
                                     self.later(0.1, Event::Finish);
+                                }
+                                // how fast a matched pair leaves, in card widths a second
+                                "pair" => {
+                                    self.modal = None;
+                                    for _ in 0..60 {
+                                        let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                        self.do_move(m, true, true);
+                                        self.update_views();
+                                        let w = self.geo.w;
+                                        let list: Vec<_> = self.views.iter().filter_map(|v| v.anim).filter(|a| a.t0 == now && a.to.x > self.geo.width).collect();
+                                        for a in &list {
+                                            let cards = (a.to.x - a.from.x).hypot(a.to.y - a.from.y) / w;
+                                            println!("pair: {cards:.1} cards in {:.2} s = {:.1} a second (was {:.1})", a.dur, cards as f64 / a.dur, cards as f64 / self.motion());
+                                        }
+                                        if !list.is_empty() {
+                                            break;
+                                        }
+                                    }
                                 }
                                 // Klondike, then Pyramid, then back: neither game ends the other
                                 "switch" => {
