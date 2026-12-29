@@ -541,16 +541,11 @@ pub fn badge_needs(y: i32, m: u32) -> [u32; 3] {
 // ---------- progress helpers ----------
 
 impl Progress {
-    /// The player's level: the best level reached in any game (the APK levels
-    /// each game mode on its own and unlocks things at "level N in any game mode").
-    pub fn level(&self) -> LevelInfo {
-        GameKind::ALL.iter().map(|&k| self.game_level(k)).max_by_key(|l| (l.level, l.into)).unwrap_or_else(|| level_of(0))
+    /// The highest level reached in any one game (two victories ask for it). There is
+    /// no overall player level: every game levels on its own.
+    pub fn best_level(&self) -> u32 {
+        self.game_levels().into_iter().max().unwrap_or(1)
     }
-    /// The game whose level is the player's level.
-    pub fn best_game(&self) -> GameKind {
-        GameKind::ALL.iter().copied().max_by_key(|&k| self.game_xp.get(&k).copied().unwrap_or(0)).unwrap_or(GameKind::Klondike)
-    }
-    /// One game's own level, from the XP earned playing it.
     /// Current level in each game (Klondike, Pyramid, TriPeaks).
     pub fn game_levels(&self) -> [u32; 3] {
         GameKind::ALL.map(|k| self.game_level(k).level)
@@ -577,6 +572,7 @@ impl Progress {
         let date = id.split(':').nth(1)?;
         Objective::from_id(id, self.day_levels(date))
     }
+    /// One game's own level, from the XP earned playing it.
     pub fn game_level(&self, k: GameKind) -> LevelInfo {
         level_of(self.game_xp.get(&k).copied().unwrap_or(0))
     }
@@ -585,12 +581,6 @@ impl Progress {
         let before = self.game_level(k).level;
         *self.game_xp.entry(k).or_insert(0) += n;
         (before, self.game_level(k).level)
-    }
-    /// Adds XP; returns (level before, level after).
-    pub fn add_xp(&mut self, n: u64) -> (u32, u32) {
-        let before = self.level().level;
-        self.xp += n;
-        (before, self.level().level)
     }
     /// `slot` is [`Objective::slot`] (one challenge per game a day).
     pub fn challenge_done(&self, date: &str, slot: u8) -> bool {

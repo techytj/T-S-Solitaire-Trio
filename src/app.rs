@@ -212,7 +212,8 @@ pub struct WinInfo {
     pub obj_done: Option<String>,
     pub event_done: Option<&'static str>,
     pub xp: u64,
-    pub level_up: Option<u32>,
+    /// a daily challenge or event stage was cleared without meeting its goal
+    pub missed: bool,
     /// the game's own level, when this win raised it
     pub game_level_up: Option<u32>,
     pub best: bool,
@@ -345,6 +346,26 @@ pub struct CheckStep {
     pub detail: String,
 }
 
+/// A home card ready to draw: its picture, which has the player's level written on it.
+pub struct HomeCard {
+    pub tex: Texture2D,
+    /// the empty plate the level goes on
+    plate: Vec<u8>,
+    /// the rim without its light, in strips
+    rim: [Vec<u8>; 4],
+    /// the level and XP shown there now (level 0: none yet)
+    shown: (u32, u64),
+}
+
+impl HomeCard {
+    fn new(px: &[u8], w: u32) -> HomeCard {
+        let [x, y, pw, ph] = art::plate_at(w);
+        let h = crate::work::tile_h(w);
+        let cut = |[x, y, cw, ch]: [u32; 4]| -> Vec<u8> { (y..y + ch).flat_map(|row| &px[((row * w + x) * 4) as usize..((row * w + x + cw) * 4) as usize]).copied().collect() };
+        HomeCard { tex: art::texture_of(px, w, h), plate: cut([x, y, pw, ph]), rim: art::rim_strips(w, h).map(cut), shown: (0, 0) }
+    }
+}
+
 pub struct App {
     pub ui: Ui,
     pub prog: Progress,
@@ -367,13 +388,11 @@ pub struct App {
     pub felt: Option<(String, Texture2D)>,
     /// the T&S logo in a row (cards, "T&S", "SOLITAIRE TRIO") for the home header
     pub logo: Texture2D,
-    /// the T&S app icon
-    pub logo_icon: Texture2D,
     pub thumbs: Option<(u32, Vec<Texture2D>)>,
     /// menu tile illustrations at one pixel width
-    pub tile_tex: Option<(u32, Vec<Texture2D>)>,
+    pub tile_tex: Option<(u32, Vec<HomeCard>)>,
     /// the last width they were made for, new ones on the way, and the width wanted (since when)
-    pub spare_tiles: Option<(u32, Vec<Texture2D>)>,
+    pub spare_tiles: Option<(u32, Vec<HomeCard>)>,
     pub tiles_job: Option<(u32, Receiver<Vec<Vec<u8>>>)>,
     pub want_tiles: (u32, f64),
     /// drawing at full speed until then (see `rest`)
@@ -482,8 +501,7 @@ impl App {
         } else {
             web_sounds_or(|| crate::web::job(crate::sound::render_all))
         };
-        let logo = art::texture(&art::logo_lockup_svg(), 1160, 370);
-        let logo_icon = art::texture(&art::logo_svg(), 192, 192);
+        let logo = art::lockup(screen_dpi_scale());
         let mut selected_level = HashMap::new();
         for k in GameKind::ALL {
             selected_level.insert(k, prog.difficulty(k));
@@ -504,7 +522,6 @@ impl App {
             want_since: 0.0,
             felt: None,
             logo,
-            logo_icon,
             // scripted runs (pictures, self-tests) start straight at the menu
             intro: script.is_none().then(|| crate::intro::Intro::new(get_time(), false)),
             thumbs: None,
@@ -823,20 +840,34 @@ impl App {
         self.deal(k, d, obj, round, carry, used);
     }
 
-    /// Starts the same deal again from the beginning.
+    /// What starting over is called: a daily goal is tried again.
+    pub fn restart_word(&self) -> &'static str {
+        if self.play.as_ref().is_some_and(|p| p.obj.is_some()) { "Retry" } else { "Restart" }
+    }
+
+    /// Starts the same deal again from the beginning. A daily goal starts over whole:
+    /// one that takes several boards goes back to its first.
     pub fn restart(&mut self) {
         let Some(p) = &self.play else { return };
+        if let (Some(o), 2..) = (&p.obj, p.round) {
+            let o = o.clone();
+            self.new_game(o.game, o.difficulty, Some(o));
+            return;
+        }
         if p.history.is_empty() && !p.finished {
-            self.toast(Icon::Recycle, "Already at the start", "Make a move first, then Restart takes you back here.", false, true);
+            self.toast(Icon::Recycle, "Already at the start", &format!("Make a move first, then {} takes you back here.", self.restart_word()), false, true);
             return;
         }
         self.abandon_current();
         let p = self.play.as_ref().unwrap();
-        let (g, obj, round, carry, used) = (p.initial.clone(), p.obj.clone(), p.round, p.carry, p.solver_used);
+        let (g, obj, round, carry, used, boards) = (p.initial.clone(), p.obj.clone(), p.round, p.carry, p.solver_used, p.boards);
         self.set_game(g, obj, 0.0, false, true, vec![], None, round, carry);
         // starting over does not wipe out having seen the solution
-        self.play.as_mut().unwrap().solver_used = used;
-        self.toast(Icon::Recycle, "Deal restarted", "Same cards, fresh start.", false, true);
+        let p = self.play.as_mut().unwrap();
+        (p.solver_used, p.boards) = (used, boards);
+        let title = if p.obj.is_some() { "Challenge restarted" } else { "Deal restarted" };
+        self.persist();
+        self.toast(Icon::Recycle, title, "Same cards, fresh start.", false, true);
     }
 
     pub fn poll_pending(&mut self) {
@@ -1390,8 +1421,7 @@ impl App {
     }
 
     /// Adds XP and announces a new level.
-    /// Adds XP to the game being played (the APK levels each game on its own; the
-    /// player level shown in the header is the best of the three). Returns the new
+    /// Adds XP to the game being played (each game has its own level). Returns the new
     /// level when the game levelled up.
     fn give_xp(&mut self, xp: u64, quiet: bool) -> Option<u32> {
         if xp == 0 {
@@ -1477,7 +1507,6 @@ impl App {
         // as in the APK, using the Solver costs nothing: the game counts in the
         // statistics and pays its XP like any other win
         self.prog.record_result(kind, solved, secs, carry + total);
-        let level_before = self.prog.level().level;
         let game_level_before = self.prog.game_level(kind).level;
         let mut xp = 0;
         // Pyramid / TriPeaks pay the set's XP when its last board is cleared
@@ -1516,10 +1545,6 @@ impl App {
             _ => None,
         };
         let unlocked = self.unlock(solved, secs, total, true);
-        let level_after = self.prog.level().level;
-        // the player level is the best game level, so its level-up is the game's
-        let _ = (level_before, level_after);
-        let level_up = None;
         let game_level_after = self.prog.game_level(kind).level;
         let game_level_up = (game_level_after > game_level_before).then_some(game_level_after);
         if has_obj {
@@ -1534,7 +1559,8 @@ impl App {
             self.sfx(Sfx::Win);
             self.celebrate();
             let can_next = kind != GameKind::Klondike && !set_done && !goal;
-            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, level_up, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
+            let missed = !can_next && self.play.as_ref().unwrap().obj.as_ref().is_some_and(|o| !self.objective_done(o));
+            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, missed, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
             // the results open as the last cards leave the screen
             let show_at = CELEBRATE_FORM + CELEBRATE_HOLD + CELEBRATE_EXIT_SPREAD + CELEBRATE_EXIT_DUR * 0.6;
             self.later(if self.prog.settings.reduce_motion { 0.4 } else { show_at }, Event::Win(info));
@@ -1754,10 +1780,10 @@ impl App {
         self.persist();
     }
 
-    /// Rasterises the three menu tile illustrations (300×400 art) at `px` wide.
+    /// Gets the three home cards ready at `px` wide.
     pub fn ensure_tiles(&mut self, px: u32) {
         let px = px.clamp(64, 1200);
-        let load = |v: Vec<Vec<u8>>, px: u32| -> Vec<Texture2D> { v.iter().map(|b| art::texture_of(b, px, crate::work::tile_h(px))).collect() };
+        let load = |v: Vec<Vec<u8>>, px: u32| -> Vec<HomeCard> { v.iter().map(|b| HomeCard::new(b, px)).collect() };
         if let Some((p, rx)) = &self.tiles_job {
             let p = *p;
             match rx.try_recv() {
@@ -1777,7 +1803,7 @@ impl App {
             return;
         }
         if self.tile_tex.is_none() || self.script.is_some() {
-            let v = (0..3).map(|i| art::texture(&art::tile_svg(i), px, crate::work::tile_h(px))).collect();
+            let v = load(crate::work::tile_pixels(px), px);
             self.tile_tex = Some((px, v));
             return;
         }
@@ -1787,6 +1813,35 @@ impl App {
         }
         if self.now - self.want_tiles.1 > 0.18 && self.tiles_job.as_ref().is_none_or(|(p, _)| *p != px) {
             self.tiles_job = crate::work::tiles(px).map(|rx| (px, rx));
+        }
+    }
+
+    /// Writes the player's level in each game onto its home card, and lights its rim as far
+    /// as they are towards the next one. Done once, when it changes, so that showing it
+    /// costs nothing.
+    pub fn engrave_levels(&mut self) {
+        let Some((px, cards)) = &mut self.tile_tex else { return };
+        for (card, k) in cards.iter_mut().zip(GameKind::ALL) {
+            let lv = self.prog.game_level(k);
+            let was = std::mem::replace(&mut card.shown, (lv.level, lv.into));
+            if was == card.shown {
+                continue;
+            }
+            let (cw, ch) = (*px, crate::work::tile_h(*px));
+            let colour = [[70.0, 150.0, 255.0], [255.0, 122.0, 50.0], [50.0, 235.0, 150.0]][crate::screens::kind_index(k)];
+            let done = lv.into as f32 / lv.need.max(1) as f32;
+            for (at, strip) in art::rim_strips(cw, ch).into_iter().zip(&card.rim) {
+                let bytes = art::light_rim(strip, at, (cw, ch), done, colour, self.ui.u);
+                card.tex.update_part(&Image { bytes, width: at[2] as u16, height: at[3] as u16 }, at[0] as i32, at[1] as i32, at[2] as i32, at[3] as i32);
+            }
+            if was.0 == lv.level {
+                continue;
+            }
+            let n = lv.level;
+            let [x, y, w, h] = art::plate_at(*px);
+            // (small cards get bigger writing)
+            let bytes = art::engrave(&card.plate, w, h, n, (*px as f32 * 0.049).max(11.0 * self.ui.u));
+            card.tex.update_part(&Image { bytes, width: w as u16, height: h as u16 }, x as i32, y as i32, w as i32, h as i32);
         }
     }
 
@@ -1832,7 +1887,7 @@ impl App {
             return;
         }
         let ph = (px as f32 * 1.4).round() as u32;
-        let v = art::BACKS.iter().map(|b| art::texture(&art::back_svg(b.key), px, ph)).collect();
+        let v = art::BACKS.iter().map(|b| art::texture_of(&art::card_picture(&art::back_name(b.key), px, ph), px, ph)).collect();
         self.thumbs = Some((px, v));
     }
 

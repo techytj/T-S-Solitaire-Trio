@@ -115,7 +115,7 @@ The highlight pulses for 1.7 s.
 Top bar 64 px (56 px under 640 px wide): Back square (to home), XP pill with the game's level ball and
 that game's total XP, "Score: N" on the right. Second line (44 / 34 px): level and rules on the left,
 moves and time on the right. Bottom toolbar 74 px (64 px on phones), up to 720 px wide: New (picks a
-level), Solver (switches Solver hints on/off), Hint, Undo all (`undo_all`: back to the deal, clock keeps going, counts as Undo), Undo, More (menu: Restart,
+level; in daily challenges and events it is Retry instead, which starts the challenge over from its first board, `restart`), Solver (switches Solver hints on/off), Hint, Undo all (`undo_all`: back to the deal, clock keeps going, counts as Undo), Undo, More (menu: Restart,
 Home, Daily challenges, Victories, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
 Pyramid and TriPeaks draw a darker band behind the stock row. Pyramid shows a pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the
 table's top-right corner, shrunk to stay clear of the pyramid; the selected card's row lights up (`table.rs` `pairs_chart`).
@@ -124,7 +124,7 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 
 - Levels follow the APK: each game levels on its own; XP to the next level comes from a 40-step table
   (150, 800, 1200, 1600, 1800, 2000 … 5100, 5250), then 5,250 a level (`season.rs LEVEL_XP`, `level_need`).
-  The player level shown in the header and menu is the best game level.
+  There is no overall player level; the two "level in any game" victories use the best one (`best_level`).
 - Titles change every 5 levels: Beginner, Recruit, Enthusiast, Apprentice, Aficionado, Specialist, Graduate,
   Talented, Skilled, Seasoned, Expert, Veteran, Pro, Card Shark, Genius, Master, Superstar, Ace, Champion,
   Legend; from level 100 "<Game> Grandmaster 1-9", then Bronze/Silver/Gold/Diamond Grandmaster at 200/300/400/500
@@ -192,9 +192,17 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
 
 ## Screens
 
-Home: header (Menu, Victories count beside it from 760 px wide, the T&S logo centred, player level ball), then tiles: one per game (original
-illustration, level ball, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
+Home: header (Menu, Victories count beside it from 760 px wide, the T&S logo, the player's name and coloured disc), then tiles: one per game (original
+illustration, that game's level on the plate above the design, CONTINUE ribbon when a saved game exists; tapping opens New game or resumes),
 and small tiles for Daily challenges, Today's event and Victories. 3 columns at 720 px and wider, else 2.
+The playing cards (`assets/cards.pack`: three styles of 52, five backs) are rendered by `packaging/art/cards.py`
+and packed by `pack_cards.py`; buttons, panels, switches and card slots (`assets/ui.png`) by `ui_kit.py` and
+`pack_ui.py`, and drawn in one go each (`ui.rs piece`: only the middle stretches). The logo, loading-screen cards and app icon (`assets/logo`, `assets/icons`) come from the same 3D models
+(`packaging/art/logo.py`, `pack_logo.py`). The three home cards are pictures (`assets/home`), modelled in 3D and path-traced ahead of time by
+`packaging/art/home_cards.py` (Blender) and packed by `pack_home_cards.py`. Nothing is lit or shaded while
+playing: the game draws one picture per card. The level is written into that picture when it changes
+(`app.rs engrave_levels`), not drawn on top of it, and so is the light in the rim: it runs clockwise from
+the top centre and shows how far the player is towards that game's next level (`art.rs light_rim`).
 Dialogs: Menu, Settings, Stats, Achievements, Calendar, Win, No more moves, New game (`app.rs:139-150`).
 Menu: a full-height side panel that slides in from the left (0.22 s ease-out), modelled on the layout of the APK's
 home "burger" menu: level medallion and title on top, then grouped rows (GAMES: Klondike/Pyramid/TriPeaks with
@@ -248,9 +256,8 @@ player's first 5 games of a kind. Here the same ideas run live:
 
 ## Logo
 
-From the T&S Solitaire Trio logo project (zip in the project folder): three fanned cards (spade, diamond, heart;
-cream #FBF7EE with gold #C9A24A rims), "T&S" in Playfair Display Bold gold #E8C468, "SOLITAIRE TRIO" letter-spaced
-cream, app icon on a rounded deep-green #0F3D32 square. `art.rs` `logo_svg()` (app/window icon; `assets/icons`
-PNG/ICO/SVG are rendered from it by the ignored test `export_icons`) and `logo_lockup_svg()` (centred in the home
-header at 84% of its height). The side menu foot shows the app icon beside the version.
+Three fanned emblem cards (Klondike left, TriPeaks right, Pyramid in front), "T&S" in cast gold and "SOLITAIRE
+TRIO" in pearl; the app icon has them on a rounded green lacquer square with a gold rim, and leaves the lettering
+out at 48 px and below. All rendered by `packaging/art/logo.py` and packed by `pack_logo.py` into `assets/logo`
+(loading screen, home header) and `assets/icons`.
 

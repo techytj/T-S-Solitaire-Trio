@@ -8,7 +8,7 @@ use crate::store::{self, PLAYERS};
 use crate::ui::*;
 use macroquad::prelude::*;
 use tstrio_core::progress::{Progress, ACHIEVEMENTS};
-use tstrio_core::{season, GameKind};
+use tstrio_core::GameKind;
 
 /// Each player's colours: light, dark.
 const TINT: [(&str, &str); PLAYERS] = [("#ffd45a", "#b9761a"), ("#6fc3ff", "#1e5fb0"), ("#7ee2a0", "#1d7a47")];
@@ -29,6 +29,20 @@ fn add(name: &mut String, c: char) {
 }
 
 impl App {
+    /// A player's coloured disc: their initial, or a figure until they pick a name.
+    pub(crate) fn avatar(&self, cx: f32, cy: f32, r: f32, slot: usize, name: &str) {
+        let (light, dark) = TINT[slot];
+        self.ui.rrect_grad(cx - r, cy - r, 2.0 * r, 2.0 * r, r, rgba(light, 1.0), rgba(dark, 1.0));
+        let ink = rgba("#0b1220", 0.92);
+        match name.chars().next() {
+            Some(c) => self.ui.text_c(&c.to_uppercase().to_string(), cx, cy - r * 0.68, r * 1.1, Weight::Semi, ink),
+            None => {
+                self.ui.circle(cx, cy - r * 0.26, r * 0.27, ink);
+                self.ui.rrect(cx - r * 0.46, cy + r * 0.12, r * 0.92, r * 0.44, r * 0.22, ink);
+            }
+        }
+    }
+
     pub fn player_name(&self) -> String {
         called(&self.prog, self.slot)
     }
@@ -75,7 +89,6 @@ impl App {
             let y = r.y + 22.0 + slot as f32 * (rh + 12.0);
             let card = Rect::new(r.x, y, r.w, rh);
             let here = slot == self.slot;
-            let tint = TINT[slot];
             self.ui.rrect_grad(card.x, card.y, card.w, card.h, 16.0, Color::new(1.0, 1.0, 1.0, if here { 0.11 } else { 0.06 }), Color::new(1.0, 1.0, 1.0, 0.02));
             self.ui.rrect_line(card.x, card.y, card.w, card.h, 16.0, if here { 2.0 } else { 1.0 }, if here { GILT } else { Color::new(1.0, 1.0, 1.0, 0.12) });
             let orb = rh * 0.28;
@@ -112,8 +125,7 @@ impl App {
                 }
                 continue;
             }
-            let lv = p.level();
-            self.level_orb(ox, oy, orb, &lv, rgba(tint.0, 1.0), rgba(tint.1, 1.0));
+            self.avatar(ox, oy, orb, slot, &p.name);
             let btn = 40.0;
             let bx = card.right() - 12.0 - btn;
             let mut tools = Rect::new(bx, oy - btn / 2.0, 0.0, btn);
@@ -134,9 +146,24 @@ impl App {
             self.ui.text(&name, tx, oy - 27.0, 19.0, Weight::Semi, if here { GILT2 } else { TEXT });
             let wins: u32 = GameKind::ALL.iter().map(|&g| p.stats(g).won).sum();
             let got = ACHIEVEMENTS.iter().filter(|a| p.achievements.contains_key(a.id)).count();
-            let line = if small { format!("Level {} · {wins} wins", lv.level) } else { format!("Level {} {} · {wins} wins · {got} victories", lv.level, season::level_title(lv.level)) };
-            let line = self.fit(&line, tw, 13.0);
-            self.ui.text(&line, tx, oy + 1.0, 13.0, Weight::Regular, MUTED);
+            // their level in each game, then what they've won if there's room
+            let levels = GameKind::ALL.map(|g| p.game_level(g).level);
+            let gap = if small { 9.0 } else { 14.0 };
+            let lv = |n: u32, short: bool| if short { n.to_string() } else { format!("Lv {n}") };
+            let wide: f32 = levels.iter().map(|&n| 18.0 + gap + self.ui.measure(&lv(n, false), 13.0, Weight::Medium)).sum();
+            let short = wide - gap > tw;
+            let mut x = tx;
+            for (i, icon) in [Icon::Suit(0), Icon::Pyramid, Icon::Peaks].into_iter().enumerate() {
+                let c = rgba(crate::lobby::ACCENT[i], 1.0);
+                let t = lv(levels[i], short);
+                self.ui.icon(icon, x, oy + 2.0, 14.0, c);
+                self.ui.text(&t, x + 18.0, oy + 1.0, 13.0, Weight::Medium, TEXT);
+                x += 18.0 + self.ui.measure(&t, 13.0, Weight::Medium) + gap;
+            }
+            if !small {
+                let line = self.fit(&format!("{wins} won · {got} victories"), tx + tw - x, 13.0);
+                self.ui.text(&line, x, oy + 1.0, 13.0, Weight::Regular, MUTED);
+            }
             if here {
                 self.ui.text("Playing now", tx, oy + 19.0, 12.0, Weight::Medium, GILT);
             }

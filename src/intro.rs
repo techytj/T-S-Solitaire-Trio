@@ -27,41 +27,28 @@ pub struct Intro {
     mark: Texture2D,
 }
 
-const CARD_W: u32 = 300;
-const CARD_H: u32 = 414;
 
 fn shadow_svg() -> &'static str {
     r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-70 -89 140 178"><defs><filter id="b" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="7"/></filter></defs><rect x="-47" y="-66" width="94" height="132" rx="12" fill="#000" filter="url(#b)"/></svg>"##
-}
-
-fn mark_svg() -> String {
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -76 214 80"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0BE"/><stop offset="0.45" stop-color="#EBC86C"/><stop offset="1" stop-color="#B07F2A"/></linearGradient></defs><path fill="url(#g)" d="{}"/></svg>"##,
-        art::TS_PATH
-    )
 }
 
 const BG_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><radialGradient id="r" cx="0.5" cy="0.44" r="0.75"><stop offset="0" stop-color="#173472"/><stop offset="0.45" stop-color="#0B1B44"/><stop offset="1" stop-color="#03060F"/></radialGradient></defs><rect width="100" height="100" fill="url(#r)"/></svg>"##;
 
 const GLOW_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><radialGradient id="r" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F4D27A" stop-opacity="0.55"/><stop offset="0.4" stop-color="#E8B85A" stop-opacity="0.18"/><stop offset="1" stop-color="#E8B85A" stop-opacity="0"/></radialGradient></defs><rect width="100" height="100" fill="url(#r)"/></svg>"##;
 
-/// Every picture the intro draws, at the size it draws it (for the web build's
+/// Every drawing the intro makes, at the size it draws it (for the web build's
 /// prebuilt art; see art::prebuilt_list).
 pub fn art_list() -> Vec<(String, u32, u32)> {
-    let mut v = vec![
+    vec![
         (BG_SVG.to_string(), 512, 512),
         (GLOW_SVG.to_string(), 256, 256),
         (shadow_svg().to_string(), 140 * 3, 178 * 3),
-        (mark_svg(), 856, 320),
-    ];
-    for i in 0..3 {
-        v.push((art::logo_card_svg(i), CARD_W, CARD_H));
-    }
-    v
+    ]
 }
 
 impl Intro {
     pub fn new(now: f64, hold: bool) -> Intro {
+        let [klondike, pyramid, tripeaks] = art::logo_cards();
         Intro {
             t0: if hold { now - SETTLED } else { now },
             leave: None,
@@ -70,8 +57,8 @@ impl Intro {
             glow: art::texture(GLOW_SVG, 256, 256),
             shadow: art::texture(shadow_svg(), 140 * 3, 178 * 3),
             // Klondike left, TriPeaks right, Pyramid in front (as in the logo)
-            cards: [0, 2, 1].map(|i| art::texture(&art::logo_card_svg(i), CARD_W, CARD_H)),
-            mark: art::texture(&mark_svg(), 856, 320),
+            cards: [klondike, tripeaks, pyramid],
+            mark: art::png_texture(art::MARK),
         }
     }
 }
@@ -134,7 +121,7 @@ impl App {
 
         // sizes: fit a phone held upright as well as a wide window
         let ch = (h * 0.27).min(w * 0.40).min(270.0);
-        let cw = ch * CARD_W as f32 / CARD_H as f32;
+        let cw = ch * 0.75;
         let mw = (ch * 1.45).min(w * 0.78);
         let mh = mw * 80.0 / 214.0;
         let sub = (mw * 0.085).clamp(13.0, 26.0);

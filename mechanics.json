@@ -429,7 +429,7 @@
   {
    "name": "per-game level",
    "group": "progress",
-   "value": "each game has its own XP and level; the player level is the best game level",
+   "value": "each game has its own XP and level, shown on its home card; there is no overall player level",
    "source": "crates/tstrio-core/src/season.rs game_level()"
   },
   {

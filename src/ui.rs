@@ -10,8 +10,6 @@ pub const GILT: Color = Color::new(0.949, 0.780, 0.361, 1.0);
 pub const GILT2: Color = Color::new(1.0, 0.843, 0.369, 1.0);
 pub const TEXT: Color = Color::new(0.957, 0.965, 1.0, 1.0);
 pub const MUTED: Color = Color::new(0.90, 0.925, 1.0, 0.66);
-pub const GLASS: Color = Color::new(0.031, 0.055, 0.149, 0.72);
-pub const GLASS_LINE: Color = Color::new(1.0, 1.0, 1.0, 0.10);
 pub const INK: Color = Color::new(0.039, 0.071, 0.188, 1.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -34,12 +32,36 @@ pub enum Style {
     Ghost,
 }
 
+/// A modelled button, panel or groove (packaging/art/ui_kit.py) on the sheet assets/ui.png:
+/// where it is, the room round it for its shadow, and the radius of its corners.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    at: (f32, f32, f32, f32),
+    room: f32,
+    rad: f32,
+}
+impl Piece {
+    const SHEET: (f32, f32) = (1024.0, 948.0);
+    const fn new(x: f32, y: f32, w: f32, h: f32, room: f32, rad: f32) -> Piece {
+        Piece { at: (x, y, w, h), room, rad }
+    }
+    pub const GOLD: Piece = Piece::new(0.0, 0.0, 304.0, 176.0, 28.0, 60.0);
+    pub const GOLD_LIT: Piece = Piece::new(306.0, 0.0, 304.0, 176.0, 28.0, 60.0);
+    pub const DARK: Piece = Piece::new(612.0, 0.0, 304.0, 176.0, 28.0, 60.0);
+    pub const DARK_LIT: Piece = Piece::new(0.0, 178.0, 304.0, 176.0, 28.0, 60.0);
+    pub const GROOVE: Piece = Piece::new(306.0, 178.0, 256.0, 128.0, 4.0, 60.0);
+    pub const KNOB: Piece = Piece::new(612.0, 178.0, 144.0, 144.0, 27.0, 45.0);
+    pub const PANEL: Piece = Piece::new(0.0, 356.0, 304.0, 304.0, 28.0, 52.0);
+}
+
 pub struct Ui {
+    /// buttons, panels, grooves and card slots, all on one sheet
+    kit: Texture2D,
     pub u: f32,
     pub w: f32,
     pub h: f32,
     fonts: [Font; 3],
-    /// felt, leather, walnut and brushed metal
+    /// the felt
     pub mat: crate::tex::Materials,
     pub mouse: Vec2,
     pub delta: Vec2,
@@ -99,6 +121,7 @@ impl Ui {
             f
         };
         Ui {
+            kit: art::kit(screen_dpi_scale()),
             u: 1.0,
             mat: crate::tex::Materials::new(),
             w: 800.0,
@@ -253,19 +276,6 @@ impl Ui {
         draw_mesh(&m);
     }
 
-    /// Lays a material over a rounded rectangle (one tile, `size` wide, no repeat).
-    pub fn rrect_tex(&self, tex: &Texture2D, r: Rect, rad: f32, size: f32, c: Color) {
-        let size = size.max(r.w);
-        let size_h = (size * tex.height() / tex.width()).max(r.h);
-        let at = |p: Vec2| Vertex::new(p.x * self.u, p.y * self.u, 0.0, (p.x - r.x) / size, (p.y - r.y) / size_h, c);
-        let pts = self.rr_points(r.x, r.y, r.w, r.h, rad);
-        let mut vertices = vec![at(vec2(r.x + r.w / 2.0, r.y + r.h / 2.0))];
-        vertices.extend(pts.iter().map(|p| at(*p)));
-        let n = pts.len() as u16;
-        let indices = (0..n).flat_map(|i| [0, 1 + i, 1 + (i + 1) % n]).collect();
-        draw_mesh(&Mesh { vertices, indices, texture: Some(tex.clone()) });
-    }
-
     /// A soft gold glow round a card-shaped rectangle.
     pub fn glow(&self, r: Rect, rad: f32, c: Color) {
         for (g, a) in [(7.0, 0.14), (5.0, 0.22), (3.5, 0.40)] {
@@ -318,20 +328,50 @@ impl Ui {
         draw_mesh(&Mesh { vertices: verts, indices: idx, texture: None });
     }
 
-    /// Frosted glass card with a hairline border and a soft top highlight.
-    pub fn glass(&self, x: f32, y: f32, w: f32, h: f32, r: f32) {
-        self.shadow(x, y, w, h, r, 0.35);
-        self.rrect_grad(x, y, w, h, r, Color::new(0.06, 0.09, 0.22, 0.86), Color::new(0.02, 0.04, 0.12, 0.90));
-        self.rrect_line(x, y, w, h, r, 1.0, GLASS_LINE);
-        self.rrect_grad(x + 1.0, y + 1.0, w - 2.0, (h * 0.4).min(60.0), r, Color::new(1.0, 1.0, 1.0, 0.05), Color::new(1.0, 1.0, 1.0, 0.0));
+    /// Draws a piece over `r` with corners of `rad`, in one go: the corners keep their
+    /// shape and only the middle stretches.
+    pub fn piece(&self, p: Piece, r: Rect, rad: f32, c: Color) {
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let k = rad.min(r.w / 2.0).min(r.h / 2.0) / p.rad;
+        let (room, cap) = (p.room * k, (p.room + p.rad) * k);
+        let (x0, y0, x1, y1) = (r.x - room, r.y - room, r.right() + room, r.bottom() + room);
+        let (sx, sy, sw, sh) = p.at;
+        let cut = p.room + p.rad;
+        let xs = [(x0, sx), (x0 + cap, sx + cut), (x1 - cap, sx + sw - cut), (x1, sx + sw)];
+        let ys = [(y0, sy), (y0 + cap, sy + cut), (y1 - cap, sy + sh - cut), (y1, sy + sh)];
+        let mut vertices = Vec::with_capacity(16);
+        for (y, v) in ys {
+            for (x, u) in xs {
+                vertices.push(Vertex::new(x * self.u, y * self.u, 0.0, u / Piece::SHEET.0, v / Piece::SHEET.1, c));
+            }
+        }
+        let mut indices = Vec::with_capacity(54);
+        for a in [0u16, 1, 2, 4, 5, 6, 8, 9, 10] {
+            indices.extend_from_slice(&[a, a + 1, a + 5, a, a + 5, a + 4]);
+        }
+        draw_mesh(&Mesh { vertices, indices, texture: Some(self.kit.clone()) });
     }
 
-    /// Cheap soft shadow: a few expanding translucent layers.
-    pub fn shadow(&self, x: f32, y: f32, w: f32, h: f32, r: f32, a: f32) {
-        for k in 1..=5 {
-            let g = k as f32 * 3.0;
-            self.rrect(x - g, y - g * 0.4 + 5.0, w + 2.0 * g, h + g * 1.4, r + g, Color::new(0.0, 0.0, 0.0, a * 0.09));
-        }
+    /// A tray for a pile of cards: the suit inlaid in it, or none.
+    pub fn slot(&self, r: Rect, suit: Option<u8>) {
+        let i = suit.map_or(4, |s| s.min(3)) as f32;
+        let k = self.kit.width() / Piece::SHEET.0;
+        let source = Some(Rect::new(i * 204.0 * k, 664.0 * k, 200.0 * k, 280.0 * k));
+        draw_texture_ex(&self.kit, r.x * self.u, r.y * self.u, WHITE, DrawTextureParams { dest_size: Some(vec2(r.w * self.u, r.h * self.u)), source, ..Default::default() });
+    }
+
+    /// A lacquered plate in a fine gold frame, `a` = how solid.
+    pub fn plate(&self, r: Rect, rad: f32, a: f32, lit: bool) {
+        let p = if lit {
+            Piece::DARK_LIT
+        } else if rad * 2.0 >= r.h - 2.0 {
+            Piece::DARK
+        } else {
+            Piece::PANEL
+        };
+        self.piece(p, r, rad, Color::new(1.0, 1.0, 1.0, a));
     }
 
     pub fn circle(&self, x: f32, y: f32, r: f32, c: Color) {
@@ -405,7 +445,9 @@ impl Ui {
         let key = (i, [(c.r * 255.0) as u8, (c.g * 255.0) as u8, (c.b * 255.0) as u8, 255], px);
         let tex = self.icons.entry(key).or_insert_with(|| {
             let hex = format!("#{:02x}{:02x}{:02x}", key.1[0], key.1[1], key.1[2]);
-            art::texture(&art::icon_svg(i, &hex), px, px)
+            let mut pic = art::rasterize(&art::icon_svg(i, &hex), px, px);
+            art::carve(&mut pic, px as usize);
+            art::texture_of(&pic, px, px)
         });
         draw_texture_ex(tex, (x * self.u).round(), (y * self.u).round(), Color::new(1.0, 1.0, 1.0, c.a), DrawTextureParams { dest_size: Some(vec2(px as f32, px as f32)), ..Default::default() });
     }
@@ -423,17 +465,11 @@ impl Ui {
         let y = r.y + if pressed { 1.0 } else { 0.0 };
         let fg = match style {
             Style::Gold => {
-                self.shadow(r.x, y, r.w, r.h, rad, 0.25);
-                let (t, b) = if hov { (rgba("#ffebb6", 1.0), rgba("#e7b24a", 1.0)) } else { (rgba("#ffe49f", 1.0), rgba("#d9a441", 1.0)) };
-                self.rrect_grad(r.x, y, r.w, r.h, rad, t, b);
-                self.rrect_tex(&self.mat.metal, Rect::new(r.x, y, r.w, r.h), rad, 256.0, Color::new(1.0, 1.0, 1.0, 0.75));
-                self.rrect_line(r.x, y, r.w, r.h, rad, 1.0, rgba("#fff3c9", 0.75));
+                self.piece(if hov { Piece::GOLD_LIT } else { Piece::GOLD }, Rect::new(r.x, y, r.w, r.h), rad, WHITE);
                 INK
             }
             Style::Glass => {
-                let a = if hov { 0.16 } else { 0.08 };
-                self.rrect(r.x, y, r.w, r.h, rad, Color::new(1.0, 1.0, 1.0, a));
-                self.rrect_line(r.x, y, r.w, r.h, rad, 1.0, Color::new(1.0, 1.0, 1.0, if hov { 0.22 } else { 0.12 }));
+                self.piece(if hov { Piece::DARK_LIT } else { Piece::DARK }, Rect::new(r.x, y, r.w, r.h), rad, WHITE);
                 TEXT
             }
             Style::Ghost => {
@@ -465,8 +501,7 @@ impl Ui {
 
     /// Segmented choice (e.g. Easy / Medium / Hard). Returns the clicked index.
     pub fn segmented(&mut self, r: Rect, items: &[&str], sel: usize) -> Option<usize> {
-        self.rrect(r.x, r.y, r.w, r.h, r.h / 2.0, Color::new(0.0, 0.0, 0.0, 0.28));
-        self.rrect_line(r.x, r.y, r.w, r.h, r.h / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.08));
+        self.piece(Piece::GROOVE, r, r.h / 2.0, WHITE);
         let n = items.len() as f32;
         // equal cells, unless a name needs more room: then each gets its share
         let mut size = ((r.h - 6.0) * 0.46).clamp(11.0, 15.0);
@@ -493,7 +528,7 @@ impl Ui {
                 self.hand = true;
             }
             if i == sel {
-                self.rrect_grad(cell.x, cell.y, cell.w, cell.h, cell.h / 2.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
+                self.piece(Piece::GOLD, cell, cell.h / 2.0, WHITE);
             } else if hov {
                 self.rrect(cell.x, cell.y, cell.w, cell.h, cell.h / 2.0, Color::new(1.0, 1.0, 1.0, 0.08));
             }
@@ -519,13 +554,9 @@ impl Ui {
         let (sw, sh) = (46.0, 26.0);
         let sx = r.x + r.w - sw;
         let sy = r.y + (r.h - sh) / 2.0;
-        if on {
-            self.rrect_grad(sx, sy, sw, sh, sh / 2.0, rgba("#ffd97a", 1.0), rgba("#d9a441", 1.0));
-        } else {
-            self.rrect(sx, sy, sw, sh, sh / 2.0, Color::new(1.0, 1.0, 1.0, 0.14));
-        }
+        self.piece(if on { Piece::GOLD } else { Piece::GROOVE }, Rect::new(sx, sy, sw, sh), sh / 2.0, WHITE);
         let kx = if on { sx + sw - sh + 3.0 } else { sx + 3.0 };
-        self.circle(kx + (sh - 6.0) / 2.0, sy + sh / 2.0, (sh - 6.0) / 2.0, WHITE);
+        self.piece(Piece::KNOB, Rect::new(kx, sy + 3.0, sh - 6.0, sh - 6.0), (sh - 6.0) / 2.0, WHITE);
         let c = self.click(r);
         if c {
             self.sounds_clicked = true;

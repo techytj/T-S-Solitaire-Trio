@@ -117,9 +117,7 @@ impl App {
     }
 
     pub(crate) fn panel(&self, r: Rect, hov: bool) {
-        self.ui.shadow(r.x, r.y, r.w, r.h, 20.0, 0.35);
-        self.ui.rrect_grad(r.x, r.y, r.w, r.h, 20.0, rgba("#1a2436", 0.90), rgba(PANEL, 0.92));
-        self.ui.rrect_line(r.x, r.y, r.w, r.h, 20.0, 1.0, if hov { rgba("#e8c877", 0.60) } else { Color::new(1.0, 1.0, 1.0, 0.11) });
+        self.ui.plate(r, 20.0, 1.0, hov);
     }
 
     /// A panel that can be pressed.
@@ -201,6 +199,7 @@ impl App {
             self.lobby_pos = if d.abs() < 0.001 { self.lobby_sel as f32 } else { self.lobby_pos + d * k };
         }
         self.ensure_tiles((cw * self.ui.u).round() as u32);
+        self.engrave_levels();
 
         let mut order: Vec<(usize, f32)> = (0..3).map(|i| (i, round_trip(self.lobby_pos, i as f32))).collect();
         order.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
@@ -218,10 +217,10 @@ impl App {
             for (g, k) in [(26.0, 0.10), (14.0, 0.16), (5.0, 0.22)] {
                 self.ui.rrect(q.x - g * 0.4, q.y + g * 0.7, q.w + g * 0.8, q.h + g * 0.4, 18.0 + g, Color::new(0.0, 0.0, 0.0, k * a * (1.0 - 0.4 * far.min(1.0))));
             }
-            if let Some((_, tex)) = &self.tile_tex {
+            if let Some((_, cards)) = &self.tile_tex {
                 let l = 1.0 - 0.42 * far.min(1.0);
                 let u = self.ui.u;
-                draw_texture_ex(&tex[i], q.x * u, (q.y - up) * u, Color::new(l, l, l, a), DrawTextureParams { dest_size: Some(vec2(q.w * u, q.h * u)), rotation: (off * 0.075).clamp(-0.12, 0.12), ..Default::default() });
+                draw_texture_ex(&cards[i].tex, q.x * u, (q.y - up) * u, Color::new(l, l, l, a), DrawTextureParams { dest_size: Some(vec2(q.w * u, q.h * u)), rotation: (off * 0.075).clamp(-0.12, 0.12), ..Default::default() });
             }
             if hov {
                 self.ui.hand = true;
@@ -236,7 +235,7 @@ impl App {
         }
     }
 
-    /// Name, record and level of the card in front, and the way in.
+    /// Name, record and progress of the card in front, and the way in.
     fn game_info(&mut self, r: Rect, full: bool, act: &mut Option<Act>) {
         let i = self.lobby_sel;
         let k = GameKind::ALL[i];
@@ -275,8 +274,10 @@ impl App {
             let lv = self.prog.game_level(k);
             let bw = 250.0f32.min(r.w * 0.8);
             let x = cx - bw / 2.0;
-            self.ui.text(&format!("Level {}", lv.level), x, y, 13.0, Weight::Semi, rgba(ACCENT[i], 1.0));
-            self.ui.text_r(season::level_title(lv.level), x + bw, y, 13.0, Weight::Medium, MUTED);
+            // (the level itself is on the card)
+            let title = season::game_level_title(k, lv.level);
+            self.ui.text(title.strip_prefix(k.name()).unwrap_or(&title).trim_start(), x, y, 13.0, Weight::Semi, rgba(ACCENT[i], 1.0));
+            self.ui.text_r(&format!("{} / {} XP", fmt_num(lv.into as i64), fmt_num(lv.need as i64)), x + bw, y, 13.0, Weight::Medium, MUTED);
             self.bar(x, y + 20.0, bw, lv.into as f32 / lv.need.max(1) as f32, rgba(ACCENT[i], 1.0));
         }
         let bh = 54.0;
@@ -413,11 +414,11 @@ impl App {
         if self.press(pr) {
             *act = Some(Act::Players);
         }
-        let lv = self.prog.level();
-        self.level_orb(pr.x + 38.0, pr.y + 36.0, 20.0, &lv, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
+        self.avatar(pr.x + 38.0, pr.y + 36.0, 22.0, self.slot, &self.prog.name);
         let name = self.fit(&self.player_name(), 170.0, 17.0);
         self.ui.text(&name, pr.x + 72.0, pr.y + 15.0, 17.0, Weight::Semi, TEXT);
-        self.ui.text(&format!("Level {} · {}", lv.level, season::level_title(lv.level)), pr.x + 72.0, pr.y + 39.0, 13.0, Weight::Medium, MUTED);
+        let wins: u32 = GameKind::ALL.iter().map(|&g| self.prog.stats(g).won).sum();
+        self.ui.text(&format!("{} won · {} victories", fmt_num(wins as i64), self.unlocked()), pr.x + 72.0, pr.y + 39.0, 13.0, Weight::Medium, MUTED);
         self.ui.icon(Icon::ChevR, pr.right() - 34.0, pr.y + 27.0, 18.0, MUTED);
 
         let gap = 12.0;
@@ -514,16 +515,14 @@ impl App {
     // ---------- getting around ----------
 
     fn player_chip(&mut self, right: f32, cy: f32, r: f32, act: &mut Option<Act>) {
-        let lv = self.prog.level();
         let cx = right - r - 4.0;
         let name = self.fit(&self.player_name(), 104.0, 14.0);
         let nw = self.ui.measure(&name, 14.0, Weight::Semi);
         let q = Rect::new(cx - r - nw - 26.0, cy - r - 6.0, nw + 2.0 * r + 34.0, 2.0 * r + 12.0);
         let hov = self.ui.hover(q);
-        self.ui.rrect(q.x, q.y, q.w, q.h, q.h / 2.0, rgba(PANEL, if hov { 0.85 } else { 0.6 }));
-        self.ui.rrect_line(q.x, q.y, q.w, q.h, q.h / 2.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
+        self.ui.plate(q, q.h / 2.0, 1.0, hov);
         self.ui.text(&name, q.x + 14.0, cy - 9.0, 14.0, Weight::Semi, TEXT);
-        self.level_orb(cx, cy, r - 2.0, &lv, rgba("#ffd45a", 1.0), rgba("#c9851a", 1.0));
+        self.avatar(cx, cy, r, self.slot, &self.prog.name);
         if hov {
             self.ui.hand = true;
         }
@@ -548,7 +547,7 @@ impl App {
         let iy = if label { c.y - 12.0 } else { c.y };
         let (pw, ph) = (56.0f32.min(q.w - 6.0), 32.0);
         if here {
-            self.ui.rrect_grad(c.x - pw / 2.0, iy - ph / 2.0, pw, ph, ph / 2.0, rgba("#ffe49f", 1.0), rgba("#d9a441", 1.0));
+            self.ui.piece(Piece::GOLD, Rect::new(c.x - pw / 2.0, iy - ph / 2.0, pw, ph), ph / 2.0, WHITE);
         } else if hov {
             self.ui.hand = true;
             self.ui.rrect(c.x - pw / 2.0, iy - ph / 2.0, pw, ph, ph / 2.0, Color::new(1.0, 1.0, 1.0, 0.10));
@@ -614,7 +613,7 @@ impl App {
         let sound = self.prog.settings.sound;
         let mut v: Vec<(Icon, String, Option<usize>, Act)> = vec![];
         if in_game {
-            v.push((Icon::Recycle, "Restart".into(), None, Act::Restart));
+            v.push((Icon::Recycle, self.restart_word().into(), None, Act::Restart));
             if let Some(kind) = self.play.as_ref().map(|p| p.kind()) {
                 v.push((Icon::Help, "How to play".into(), None, Act::Open(Modal::Help { kind, page: 0, pos: 0.0, first: false })));
             }
@@ -644,10 +643,7 @@ impl App {
         let th = (if low { 82.0f32 } else { 92.0 }).min((sh - 20.0 - head - 34.0) / rows as f32 - gap);
         let ph = head + rows as f32 * (th + gap) + 34.0;
         let p = Rect::new((sw - pw) / 2.0, sh - (ph + 10.0) * e, pw, ph);
-        self.ui.shadow(p.x, p.y, p.w, p.h, 26.0, 0.6);
-        self.ui.rrect_grad(p.x, p.y, p.w, p.h, 26.0, rgba("#1c2740", 1.0), rgba("#0c1322", 1.0));
-        self.ui.rrect_tex(&self.ui.mat.leather, p, 26.0, 420.0, Color::new(1.0, 1.0, 1.0, 0.35));
-        self.ui.rrect_line(p.x, p.y, p.w, p.h, 26.0, 1.0, rgba("#e8c877", 0.45));
+        self.ui.plate(p, 26.0, 1.0, false);
         self.ui.rrect(p.center().x - 20.0, p.y + 8.0, 40.0, 4.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.25));
         self.ui.text("More", p.x + 22.0, p.y + 22.0, 20.0, Weight::Semi, TEXT);
         let mut close = self.ui.button(Rect::new(p.right() - 52.0, p.y + 14.0, 40.0, 40.0), "", Some(Icon::Close), Style::Ghost);

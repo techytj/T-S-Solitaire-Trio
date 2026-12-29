@@ -130,7 +130,7 @@ impl App {
             self.hint();
         } else if is_key_pressed(KeyCode::A) {
             self.finish_game();
-        } else if is_key_pressed(KeyCode::N) {
+        } else if is_key_pressed(KeyCode::N) && self.guided() {
             let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
             self.open_modal(Modal::NewGame(k));
         } else if is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter) {
@@ -526,17 +526,12 @@ impl App {
                 self.ui.rrect_line(x, y, g.w, g.h, r, 2.0, rgba("#7fe0c0", 0.55));
                 continue;
             }
-            self.ui.rrect_grad(x, y, g.w, g.h, r, Color::new(0.0, 0.0, 0.0, 0.34), Color::new(0.0, 0.0, 0.0, 0.12));
-            self.ui.rrect_line(x, y + 1.0, g.w, g.h, r, 1.0, Color::new(1.0, 1.0, 1.0, 0.13));
-            self.ui.rrect_line(x, y, g.w, g.h, r, 1.5, rgba("#e8c877", 0.34));
+            // (the suits inlaid on the sheet run S, H, D, C, like the card numbers)
+            self.ui.slot(Rect::new(x, y, g.w, g.h), if let SlotKind::Found(Some(f)) = s.kind { Some(f as u8) } else { None });
             let isz = g.w * 0.36;
             match (s.kind, s.icon) {
                 (SlotKind::Stock, SlotIcon::Recycle) => self.ui.icon(Icon::Recycle, x + (g.w - isz) / 2.0, y + (g.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, 0.42)),
                 (SlotKind::Stock, SlotIcon::Empty) => self.ui.icon(Icon::None, x + (g.w - isz) / 2.0, y + (g.h - isz) / 2.0, isz, Color::new(1.0, 1.0, 1.0, 0.22)),
-                (SlotKind::Found(Some(f)), _) => {
-                    let ss = g.w * 0.4;
-                    self.ui.icon(Icon::Suit(f as u8), x + (g.w - ss) / 2.0, y + (g.h - ss) / 2.0, ss, Color::new(1.0, 1.0, 1.0, 0.2));
-                }
                 _ => {}
             }
             if !s.label.is_empty() {
@@ -704,9 +699,7 @@ impl App {
             let w = (self.ui.measure(&title, 15.0, Weight::Semi).max(self.ui.measure(&text, 13.0, Weight::Regular)) + 86.0).min(self.ui.w - 24.0);
             let x = (self.ui.w - w) / 2.0;
             let yy = y - (1.0 - a) * 12.0;
-            self.ui.shadow(x, yy, w, 58.0, 18.0, 0.4 * a);
-            self.ui.rrect_grad(x, yy, w, 58.0, 18.0, Color::new(0.07, 0.10, 0.24, 0.96 * a), Color::new(0.03, 0.05, 0.14, 0.96 * a));
-            self.ui.rrect_line(x, yy, w, 58.0, 18.0, 1.0, if gold { with_alpha(GILT, 0.6 * a) } else { Color::new(1.0, 1.0, 1.0, 0.12 * a) });
+            self.ui.plate(Rect::new(x, yy, w, 58.0), 18.0, a, false);
             self.ui.circle(x + 30.0, yy + 29.0, 17.0, if gold { with_alpha(GILT, 0.18 * a) } else { Color::new(1.0, 1.0, 1.0, 0.08 * a) });
             self.ui.icon(icon, x + 19.0, yy + 18.0, 22.0, with_alpha(if gold { GILT2 } else { TEXT }, a));
             self.ui.text(&title, x + 58.0, yy + 10.0, 15.0, Weight::Semi, with_alpha(if gold { GILT2 } else { TEXT }, a));
@@ -782,6 +775,12 @@ impl App {
                 let next = |s: &mut App, st: u32| s.script = Some(Script::Shot { scene: scene.clone(), out: out.clone(), step: st, t: now });
                 match step {
                     0 => {
+                        // TSTRIO_SAMPLE=1: a player with a different level in each game
+                        if std::env::var_os("TSTRIO_SAMPLE").is_some() {
+                            self.prog.name = "Alex".into();
+                            self.prog.game_xp = [(GameKind::Klondike, 32_600), (GameKind::Pyramid, 5_900), (GameKind::Tripeaks, 640_000)].into_iter().collect();
+                            self.prog.stats.entry(GameKind::Klondike).or_default().won = 48;
+                        }
                         let kind = match scene.as_str() {
                             "pyramid" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
@@ -835,7 +834,7 @@ impl App {
                                 "more" => self.open_modal(Modal::Menu { in_game: true }),
                                 "players" | "naming" => {
                                     self.prog.name = "Alex".into();
-                                    self.others[1] = Some(tstrio_core::progress::Progress { name: "Sam".into(), xp: 9000, ..Default::default() });
+                                    self.others[1] = Some(tstrio_core::progress::Progress { name: "Sam".into(), game_xp: [(GameKind::Klondike, 9000), (GameKind::Tripeaks, 2500)].into_iter().collect(), ..Default::default() });
                                     self.open_players();
                                     if scene == "naming" {
                                         self.naming = "Jo".into();
@@ -854,6 +853,11 @@ impl App {
                                 "daily" => {
                                     let o = self.prog.challenges(&self.today.key())[0].clone();
                                     self.start_objective(o);
+                                }
+                                // a challenge that takes two boards, for the Retry check below
+                                "retry" => {
+                                    let o = (1..=28).flat_map(|d| self.prog.challenges(&format!("2026-12-{d:02}"))).find(|o| o.target.boards == Some(2));
+                                    self.start_objective(o.expect("a two-board challenge this month"));
                                 }
                                 "calendar" => {
                                     let d = self.today;
@@ -884,6 +888,19 @@ impl App {
                                     p.elapsed_base = 154.0;
                                     self.dirty = true;
                                     self.later(0.1, Event::Finish);
+                                }
+                                // Retry on the first board, then on the second
+                                "retry" => {
+                                    let p = self.play.as_ref().unwrap();
+                                    let (start, m) = (format!("{:?}", p.initial), p.game.hint().unwrap());
+                                    self.do_move(m, true, true);
+                                    assert!(!self.play.as_ref().unwrap().history.is_empty(), "a move was made");
+                                    self.apply(crate::screens::Act::Restart);
+                                    let p = self.play.as_mut().unwrap();
+                                    assert!(p.history.is_empty() && p.boards == 2 && p.obj.is_some() && format!("{:?}", p.game) == start, "Retry deals the same first board");
+                                    (p.round, p.carry) = (2, 500);
+                                    self.naming = start;
+                                    self.apply(crate::screens::Act::Restart);
                                 }
                                 // the win card pattern on its own (TSTRIO_CELEBRATION picks which)
                                 "celebrate" | "celebrate-exit" => self.celebrate(),
@@ -978,9 +995,17 @@ impl App {
                         }
                         next(self, 2);
                     }
-                    2 if now - t > if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
+                    2 if now - t > if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "retry" { 3.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
                         save_png(&out);
                         println!("saved {out}");
+                        if scene == "retry" {
+                            let p = self.play.as_ref().unwrap();
+                            let ok = p.round == 1 && p.carry == 0 && p.boards == 2 && p.history.is_empty() && p.obj.is_some() && format!("{:?}", p.game) == self.naming;
+                            println!("retry: board {} of {}, carried {} -> {}", p.round, p.boards, p.carry, if ok { "ok" } else { "FAILED" });
+                            if !ok {
+                                self.exit_code = 1;
+                            }
+                        }
                         if scene == "solver-win" {
                             let st = self.prog.stats(GameKind::Klondike);
                             let (xp, ach) = (self.prog.xp, self.prog.achievements.len());

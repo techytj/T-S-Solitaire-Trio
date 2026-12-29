@@ -1,6 +1,6 @@
-//! The materials: felt, leather, walnut, brushed metal and linen card stock, made
-//! from noise at start-up (nothing to download, sharp at any size). Felt, leather
-//! and metal are overlays: black and white with alpha, laid over any colour.
+//! The table's cloth, made from noise at start-up (nothing to download, sharp at any
+//! size): an overlay of black and white with alpha, laid over any colour. Everything
+//! else is modelled ahead of time (packaging/art).
 
 use macroquad::prelude::*;
 
@@ -9,8 +9,6 @@ pub const TILE: usize = 512;
 
 pub struct Materials {
     pub felt: Texture2D,
-    pub leather: Texture2D,
-    pub metal: Texture2D,
 }
 
 fn hash(x: i32, y: i32, seed: u32) -> f32 {
@@ -78,75 +76,6 @@ fn felt() -> Vec<u8> {
     emboss(&h, n, n, 0.16, 0.17)
 }
 
-/// Pebbled hide: rounded cells with creases between them.
-fn leather() -> Vec<u8> {
-    let n = TILE;
-    let cells = 44i32;
-    let k = cells as f32 / n as f32;
-    let mut h = vec![0f32; n * n];
-    for y in 0..n {
-        for x in 0..n {
-            let (fx, fy) = (x as f32, y as f32);
-            // bend the cells a little, so they never line up
-            let wx = fx * k + noise(fx / 32.0, fy / 32.0, 16, 16, 21) * 1.1;
-            let wy = fy * k + noise(fx / 32.0, fy / 32.0, 16, 16, 22) * 1.1;
-            let (cx, cy) = (wx.floor() as i32, wy.floor() as i32);
-            let (mut a, mut b) = (9.0f32, 9.0f32);
-            for j in -1..=1 {
-                for i in -1..=1 {
-                    let (gx, gy) = ((cx + i).rem_euclid(cells), (cy + j).rem_euclid(cells));
-                    let px = (cx + i) as f32 + hash(gx, gy, 31);
-                    let py = (cy + j) as f32 + hash(gx, gy, 32);
-                    let d = (px - wx).hypot(py - wy);
-                    if d < a {
-                        b = a;
-                        a = d;
-                    } else if d < b {
-                        b = d;
-                    }
-                }
-            }
-            h[y * n + x] = ((b - a) * 3.2).min(1.0).sqrt() + noise(fx / 2.0, fy / 2.0, 256, 256, 23) * 0.12;
-        }
-    }
-    emboss(&h, n, n, 0.30, 0.20)
-}
-
-/// Fine scratches along the length, for gold and steel.
-fn metal() -> Vec<u8> {
-    let (w, h) = (256, 64);
-    let mut out = vec![0u8; w * h * 4];
-    for y in 0..h {
-        for x in 0..w {
-            let v = noise(x as f32 / 64.0, y as f32, 4, 64, 51) * 0.7 + noise(x as f32 / 16.0, y as f32, 16, 64, 52) * 0.3 - 0.5;
-            let c = if v > 0.0 { 255 } else { 40 };
-            out[(y * w + x) * 4..][..4].copy_from_slice(&[c, c, if v > 0.0 { 235 } else { 10 }, (v.abs() * 100.0) as u8]);
-        }
-    }
-    out
-}
-
-/// Presses a linen weave into a card's face or back (straight-alpha pixels).
-pub fn linen(px: &mut [u8], w: usize, strength: f32) {
-    let cell = (w as f32 / 74.0).max(2.4);
-    for (i, p) in px.chunks_exact_mut(4).enumerate() {
-        if p[3] < 200 {
-            continue;
-        }
-        let (x, y) = ((i % w) as f32, (i / w) as f32);
-        let (cx, cy) = ((x / cell).floor() as i32, (y / cell).floor() as i32);
-        // threads take turns going over and under, each a little different
-        let over = (cx + cy) & 1 == 0;
-        let along = if over { (y / cell).fract() } else { (x / cell).fract() };
-        let round = 1.0 - (along * 2.0 - 1.0).abs();
-        let v = (round - 0.5) * 1.3 + (hash(cx, cy, 61) - 0.5) * 0.9;
-        let k = 1.0 + v * strength;
-        for c in &mut p[..3] {
-            *c = (*c as f32 * k).clamp(0.0, 255.0) as u8;
-        }
-    }
-}
-
 fn upload(w: usize, h: usize, px: &[u8]) -> Texture2D {
     let t = Texture2D::from_rgba8(w as u16, h as u16, px);
     t.set_filter(FilterMode::Linear);
@@ -155,14 +84,7 @@ fn upload(w: usize, h: usize, px: &[u8]) -> Texture2D {
 
 impl Materials {
     pub fn new() -> Materials {
-        #[cfg(not(target_arch = "wasm32"))]
-        let (f, l) = std::thread::scope(|s| {
-            let (f, l) = (s.spawn(felt), s.spawn(leather));
-            (f.join().unwrap(), l.join().unwrap())
-        });
-        #[cfg(target_arch = "wasm32")]
-        let (f, l) = (felt(), leather());
-        Materials { felt: upload(TILE, TILE, &f), leather: upload(TILE, TILE, &l), metal: upload(256, 64, &metal()) }
+        Materials { felt: upload(TILE, TILE, &felt()) }
     }
 }
 
@@ -173,7 +95,7 @@ mod tests {
     /// Overlay tiles must meet without a seam.
     #[test]
     fn tiles_repeat() {
-        for t in [felt(), leather()] {
+        for t in [felt()] {
             let at = |x: usize, y: usize| {
                 let p = &t[(y * TILE + x) * 4..];
                 if p[0] > 0 { p[3] as f32 } else { -(p[3] as f32) }

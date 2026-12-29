@@ -275,8 +275,11 @@ impl App {
         let dh = tool_bar_h(w, h) - gap - 8.0;
         // daily challenges and events are played unaided: no Solver, no Hint
         let guided = self.guided();
+        // (there is no other deal to pick there either: the first button starts the same
+        // one over, unless its goal has just been met)
+        let retry = self.play.as_ref().is_some_and(|p| !p.finished || p.obj.as_ref().is_some_and(|o| !self.objective_done(o)));
         let items: [(usize, Icon, &str, bool); 6] = [
-            (0, Icon::Add, "New", true),
+            if guided { (0, Icon::Add, "New", true) } else { (0, Icon::Recycle, "Retry", retry) },
             (1, Icon::Key, &slabel, true),
             (2, Icon::Hint, "Hint", !finished),
             (3, Icon::UndoAll, "Undo all", can_undo_all),
@@ -332,6 +335,7 @@ impl App {
             }
             if *enabled && self.ui.click(r) {
                 act = Some(match i {
+                    0 if !guided => Act::Restart,
                     0 => Act::Open(Modal::NewGame(kind)),
                     // lost: open the way back again
                     1 if sstate == SolverState::Lost => Act::Open(Modal::Rescue),
@@ -394,10 +398,7 @@ impl App {
         let h = h.min(sh - 20.0);
         let x = (sw - w) / 2.0;
         let y = if sheet { sh - (h + 6.0) * e } else { (sh - h) / 2.0 + 26.0 * (1.0 - e) };
-        self.ui.shadow(x, y, w, h, 26.0, 0.7);
-        self.ui.rrect_grad(x, y, w, h, 26.0, rgba("#1c2740", 1.0), rgba("#0c1322", 1.0));
-        self.ui.rrect_tex(&self.ui.mat.leather, Rect::new(x, y, w, h), 26.0, 420.0, Color::new(1.0, 1.0, 1.0, 0.35));
-        self.ui.rrect_line(x, y, w, h, 26.0, 1.0, rgba("#e8c877", 0.45));
+        self.ui.plate(Rect::new(x, y, w, h), 26.0, 1.0, false);
         if sheet {
             self.ui.rrect(sw / 2.0 - 20.0, y + 8.0, 40.0, 4.0, 2.0, Color::new(1.0, 1.0, 1.0, 0.25));
         }
@@ -440,7 +441,7 @@ impl App {
                 *act = Some(Act::UndoAll);
                 keep = false;
             }
-            if self.ui.button(Rect::new(r.x, by + 56.0, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
+            if self.ui.button(Rect::new(r.x, by + 56.0, bw, 46.0), self.restart_word(), Some(Icon::Recycle), Style::Glass) {
                 *act = Some(Act::Restart);
             }
             if self.ui.button(Rect::new(r.x + bw + 10.0, by + 56.0, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
@@ -579,7 +580,7 @@ impl App {
                 next = Some(Modal::Settings { tab, confirm_reset: confirm });
             }
             Modal::Stats => {
-                let (r, close) = self.dialog("Statistics", 640.0, 620.0, true);
+                let (r, close) = self.dialog("Statistics", 640.0, 658.0, true);
                 keep &= !close;
                 self.stats_body(r);
             }
@@ -604,7 +605,7 @@ impl App {
                     GameKind::Pyramid => "Pyramid cleared!",
                     GameKind::Tripeaks => "All peaks cleared!",
                 };
-                let rewards = info.unlocked.len().min(4) + [info.game_level_up.is_some(), info.level_up.is_some(), info.obj_done.is_some(), info.event_done.is_some()].iter().filter(|&&b| b).count();
+                let rewards = info.unlocked.len().min(4) + [info.game_level_up.is_some(), info.obj_done.is_some(), info.event_done.is_some()].iter().filter(|&&b| b).count();
                 let (r, _) = self.dialog(title, 480.0, 418.0 + rewards as f32 * 42.0, false);
                 self.win_body(r, info, &mut act);
             }
@@ -987,7 +988,7 @@ impl App {
     }
 
     fn stats_body(&mut self, r: Rect) {
-        let rows: [&str; 7] = ["Played", "Won", "Win rate", "Best score", "Best time", "Current streak", "Best streak"];
+        let rows: [&str; 8] = ["Level", "Played", "Won", "Win rate", "Best score", "Best time", "Current streak", "Best streak"];
         let narrow = r.w < 460.0;
         let label_w = if narrow { 104.0 } else { 160.0 };
         let cw = (r.w - label_w) / 3.0;
@@ -1005,24 +1006,25 @@ impl App {
             for (i, k) in GameKind::ALL.iter().enumerate() {
                 let s = self.prog.stats(*k);
                 let v = match ri {
-                    0 => s.played.to_string(),
-                    1 => s.won.to_string(),
-                    2 => {
+                    0 => self.prog.game_level(*k).level.to_string(),
+                    1 => s.played.to_string(),
+                    2 => s.won.to_string(),
+                    3 => {
                         if s.played == 0 {
                             "—".into()
                         } else {
                             format!("{}%", (s.won as f64 * 100.0 / s.played as f64).round())
                         }
                     }
-                    3 => {
+                    4 => {
                         if s.won == 0 {
                             "—".into()
                         } else {
                             fmt_num(s.best_score as i64)
                         }
                     }
-                    4 => s.best_time.map_or("—".into(), |t| fmt_time(t as f64)),
-                    5 => s.streak.to_string(),
+                    5 => s.best_time.map_or("—".into(), |t| fmt_time(t as f64)),
+                    6 => s.streak.to_string(),
                     _ => s.best_streak.to_string(),
                 };
                 self.ui.text_r(&v, r.x + label_w + (i as f32 + 1.0) * cw - 6.0, y, 14.5, Weight::Medium, TEXT);
@@ -1031,10 +1033,10 @@ impl App {
         }
         y += 14.0;
         let unlocked = ACHIEVEMENTS.iter().filter(|a| self.prog.achievements.contains_key(a.id)).count();
-        let lv = self.prog.level();
+        let wins: u32 = GameKind::ALL.iter().map(|&k| self.prog.stats(k).won).sum();
         let (ty, tm) = (self.today.y, self.today.m);
         let items = [
-            (Icon::Trophy, format!("{}", lv.level), "Player level"),
+            (Icon::Play, fmt_num(wins as i64), if narrow { "Wins" } else { "Games won" }),
             (Icon::Hint, fmt_num(self.prog.xp as i64), "Total XP"),
             (Icon::Trophy, format!("{}", self.prog.event_trophies), if narrow { "Trophies" } else { "Event trophies" }),
             (Icon::Crown, format!("{}", self.prog.crown_count()), if narrow { "Crowns" } else { "Daily crowns" }),
@@ -1402,9 +1404,6 @@ impl App {
         if let Some(l) = info.game_level_up {
             rewards.push((Icon::Trophy, format!("{} level {l}: {}", info.kind.name(), season::game_level_title(info.kind, l))));
         }
-        if let Some(l) = info.level_up {
-            rewards.push((Icon::Player, format!("You reached player level {l}")));
-        }
         if let Some(d) = &info.obj_done {
             rewards.push((Icon::Crown, d.clone()));
         }
@@ -1436,6 +1435,11 @@ impl App {
             };
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), &format!("Play stage {n}"), Some(Icon::Play), Style::Gold) {
                 *act = Some(Act::ObjNow(o.clone()));
+            }
+        } else if info.missed {
+            // the board is clear but the goal wasn't met: have another go at it
+            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Retry", Some(Icon::Recycle), Style::Gold) {
+                *act = Some(Act::Restart);
             }
         } else if let (Some(d), false) = (info.challenge_day, info.can_next) {
             // a daily challenge: back to that day's challenges, not another game

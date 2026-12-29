@@ -18,8 +18,8 @@ pub enum Job {
     Deal { kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, target: Option<season::Target> },
 }
 
-fn tile_pixels(px: u32) -> Vec<Vec<u8>> {
-    (0..3).map(|i| art::rasterize(&art::tile_svg(i), px, tile_h(px))).collect()
+pub fn tile_pixels(px: u32) -> Vec<Vec<u8>> {
+    art::home_cards(px, tile_h(px))
 }
 pub fn tile_h(px: u32) -> u32 {
     (px as f32 * 4.0 / 3.0).round() as u32

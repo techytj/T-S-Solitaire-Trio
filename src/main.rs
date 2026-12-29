@@ -38,15 +38,33 @@ fn has_arg(name: &str) -> bool {
 }
 
 fn icon() -> Icon {
-    let px = |n: u32| art::rasterize(&art::logo_icon_svg(n), n, n);
+    let px = |png: &[u8]| art::png(png).0;
     Icon {
-        small: px(16).try_into().unwrap_or([0; 1024]),
-        medium: px(32).try_into().unwrap_or([0; 4096]),
-        big: px(64).try_into().unwrap_or([0; 16384]),
+        small: px(include_bytes!("../assets/icons/16x16.png")).try_into().unwrap_or([0; 1024]),
+        medium: px(include_bytes!("../assets/icons/32x32.png")).try_into().unwrap_or([0; 4096]),
+        big: px(include_bytes!("../assets/icons/64x64.png")).try_into().unwrap_or([0; 16384]),
+    }
+}
+
+/// Linux keeps freed memory for itself unless told otherwise: have the big buffers that
+/// loading pictures needs handed straight back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tidy_memory() {
+    unsafe extern "C" {
+        fn mallopt(param: i32, value: i32) -> i32;
+    }
+    const M_MMAP_THRESHOLD: i32 = -3;
+    const M_ARENA_MAX: i32 = -8;
+    // SAFETY: plain settings of the C library, made before any other thread starts
+    unsafe {
+        mallopt(M_MMAP_THRESHOLD, 256 * 1024);
+        mallopt(M_ARENA_MAX, 2);
     }
 }
 
 fn window_conf() -> Conf {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    tidy_memory();
     let (mut w, mut h) = (1280, 820);
     if let Some(s) = arg_value("--size") {
         if let Some((a, b)) = s.split_once('x') {
