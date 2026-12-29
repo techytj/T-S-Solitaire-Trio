@@ -333,7 +333,7 @@ impl App {
                 let now = self.now;
                 let v = &mut self.views[c as usize];
                 v.cur = dropped[i];
-                v.anim = Some(Anim { from: dropped[i], to: v.target, t0: now, dur });
+                v.anim = Some(Anim { from: dropped[i], to: v.target, t0: now, dur, glide: false });
             }
         }
     }
@@ -889,7 +889,7 @@ impl App {
                                     self.dirty = true;
                                     self.later(0.1, Event::Finish);
                                 }
-                                // how fast a matched pair leaves, in card widths a second
+                                // a matched pair leaves together, no faster than a normal move at its fastest
                                 "pair" => {
                                     self.modal = None;
                                     for _ in 0..60 {
@@ -899,8 +899,11 @@ impl App {
                                         let w = self.geo.w;
                                         let list: Vec<_> = self.views.iter().filter_map(|v| v.anim).filter(|a| a.t0 == now && a.to.x > self.geo.width).collect();
                                         for a in &list {
-                                            let cards = (a.to.x - a.from.x).hypot(a.to.y - a.from.y) / w;
-                                            println!("pair: {cards:.1} cards in {:.2} s = {:.1} a second (was {:.1})", a.dur, cards as f64 / a.dur, cards as f64 / self.motion());
+                                            let cards = ((a.to.x - a.from.x).hypot(a.to.y - a.from.y) / w) as f64;
+                                            // (a glide peaks at 1.5 times its average speed, a normal move at 3 times)
+                                            let (top, normal) = (1.5 * cards / a.dur, 3.0 * 2.5 / self.motion());
+                                            println!("pair: {cards:.1} cards in {:.2} s, at most {top:.1} a second (a normal move: {normal:.1})", a.dur);
+                                            assert!(a.glide && a.dur == list[0].dur && top < normal * 1.01, "a pair leaves calmly");
                                         }
                                         if !list.is_empty() {
                                             break;
