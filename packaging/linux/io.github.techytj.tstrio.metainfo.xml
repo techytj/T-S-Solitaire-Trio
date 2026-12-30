@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.2" date="2026-12-30">
+      <description><p>TriPeaks has a wrap-around switch, so King and Ace connect. It is on by default at every level except Grandmaster, which always plays without it.</p></description>
+    </release>
     <release version="2.7.1" date="2026-12-30">
       <description><p>The difficulty button on the home screen now only changes the difficulty, with OK and Cancel, and warns you before it ends a game in progress.</p></description>
     </release>

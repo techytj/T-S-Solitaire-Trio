@@ -93,7 +93,7 @@ Play an uncovered card one rank above or below the waste card.
 
 | Value | Easy | Medium | Hard | Source |
 |---|---|---|---|---|
-| King↔Ace wrap | yes | no | no | `tripeaks.rs:8-10` |
+| King↔Ace wrap | switch, on | switch, on | switch, on | free play: `Settings::t_wrap`, on by default and at every level but Grandmaster (`tripeaks::can_wrap`); dailies and events always wrap |
 | Deal proven winnable | yes | yes | yes | solver budget 40,000; Hard also not solvable within 300 positions |
 
 Scoring (`tripeaks.rs:139-152`): each card +50 × current streak; a peak +500, the third
@@ -136,7 +136,8 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
   TriPeaks 1 / 2 / 3 boards toggle, then 7 choices with their XP: Easy, Medium, Hard, Expert, Master,
   Grandmaster, Random. Draw 3 has no Easy (starts at Medium, `klondike::fit_level`). Expert / Master /
   Grandmaster deals are proven winnable but must survive 4,000 / 10,000 / 25,000 solver positions
-  (`Difficulty::tough`, measured with `examples/tier_nodes.rs`); Pyramid gives them 2 passes, TriPeaks no wrap.
+  (`Difficulty::tough`, measured with `examples/tier_nodes.rs`); Pyramid gives them 2 passes, TriPeaks Grandmaster
+  never wraps.
   Random is any shuffle, unchecked, and earns no XP (the APK makes Random XP a premium perk).
 - Win XP (APK rewards table, `win_xp`): Klondike 300 / 500 / 700 / 1,000 / 2,000 / 3,000; Pyramid and TriPeaks
   for a set of 1 board 150 / 250 / 350 / 500 / 800 / 1,600, 2 boards 400 / 600 / 800 / 1,200 / 2,000 / 4,000,
@@ -256,8 +257,8 @@ player's first 5 games of a kind. Here the same ideas run live:
 - **Easy and Medium: obvious moves win.** `forgiving` in each game deals the hand to 100 casual players
   (`cards.rs` `CASUAL_PLAYERS`) who take any obvious move at random and draw only when there is none. Easy
   lets none of them lose (TriPeaks: 5; Klondike Vegas: 8), Medium at most 8. Dailies and events use the same
-  check. Up to 8,000 seeds are tried. Medium stays harder through its rules: no Ace showing, 3 passes, no
-  wrap-around. Test: `tests/obvious_moves_win.rs`; measured with `examples/easy_bench.rs`.
+  check. Up to 8,000 seeds are tried. Medium stays harder through its rules: no Ace showing, 3 passes; TriPeaks
+  Medium differs only in how many casual players may lose (`examples/wrap_levels.rs` measures every level with and without wrap). Test: `tests/obvious_moves_win.rs`; measured with `examples/easy_bench.rs`.
 - Still every deal proven winnable (`examples/winnable_bench.rs`: 1260/1260, worst ≈0.34 s).
 
 ## Logo

@@ -276,6 +276,8 @@ pub struct Draft {
     pub scoring: klondike::Scoring,
     pub draw: u8,
     pub boards: u8,
+    /// TriPeaks: King and Ace connect. Kept as chosen at Grandmaster, which never plays it.
+    pub wrap: bool,
 }
 
 impl Draft {
@@ -286,6 +288,14 @@ impl Draft {
             self.boards = 1;
         }
         self
+    }
+    /// Wrap-around as the game will really be played.
+    pub fn wraps(&self) -> bool {
+        self.wrap && tstrio_core::tripeaks::can_wrap(self.level)
+    }
+    /// Both deal the same kind of game.
+    fn plays_like(self, o: Draft) -> bool {
+        Draft { wrap: self.wraps(), ..self } == Draft { wrap: o.wraps(), ..o }
     }
     /// "Hard · Draw 3", "Easy · 2 boards".
     pub fn label(&self) -> String {
@@ -299,6 +309,9 @@ impl Draft {
             }
         } else if self.boards > 1 {
             t += &format!(" · {} boards", self.boards);
+        }
+        if self.kind == GameKind::Tripeaks && tstrio_core::tripeaks::can_wrap(self.level) {
+            t += if self.wrap { " · Wrap-around on" } else { " · Wrap-around off" };
         }
         t
     }
@@ -772,7 +785,7 @@ impl App {
     /// The choices free play in `k` is set to.
     pub fn options(&self, k: GameKind) -> Draft {
         let o = self.k_options();
-        Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k) }.fitted()
+        Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k), wrap: self.prog.settings.t_wrap }.fitted()
     }
 
     /// The choices the free-play game waiting in `k` was dealt with, and whether leaving it
@@ -782,6 +795,9 @@ impl App {
         let mut d = Draft { level: sv.game.difficulty(), boards: sv.boards.clamp(1, 3), ..self.options(k) };
         if let Game::Klondike(st) = &sv.game {
             (d.draw, d.scoring) = (st.draw_count as u8, st.scoring);
+        }
+        if let Game::Tripeaks(st) = &sv.game {
+            d.wrap = st.wrap;
         }
         Some((d.fitted(), sv.started || sv.round > 1))
     }
@@ -794,7 +810,7 @@ impl App {
         if d == self.options(k) {
             return;
         }
-        if let Some((_, begun)) = self.waiting_options(k).filter(|(w, _)| *w != d) {
+        if let Some((_, begun)) = self.waiting_options(k).filter(|(w, _)| !w.plays_like(d)) {
             if begun && !sure {
                 return self.open_modal(Modal::ConfirmOptions(d));
             }
@@ -816,6 +832,9 @@ impl App {
             (s.k_scoring, s.k_draw) = (d.scoring, d.draw);
         } else {
             s.boards.insert(d.kind, d.boards);
+        }
+        if d.kind == GameKind::Tripeaks {
+            s.t_wrap = d.wrap;
         }
         s.difficulty.insert(d.kind, d.level);
         self.selected_level.insert(d.kind, d.level);
@@ -922,9 +941,14 @@ impl App {
             self.prog.settings.difficulty.insert(kind, difficulty);
             self.selected_level.insert(kind, difficulty);
         }
+        // the next board of a set keeps the rule the set started with
+        let wrap = match self.play.as_ref().map(|p| &p.game) {
+            Some(Game::Tripeaks(s)) if round > 1 => s.wrap,
+            _ => self.prog.settings.t_wrap,
+        };
         // each board of a multi-board challenge gets its own fixed deal
         let seed = obj.as_ref().map_or_else(random_seed, |o| o.seed.wrapping_add((round.max(1) - 1) * 7_919));
-        let spawned = crate::work::deal(kind, seed, difficulty, self.k_options(), obj.as_ref().map(|o| o.target));
+        let spawned = crate::work::deal(kind, seed, difficulty, self.k_options(), wrap, obj.as_ref().map(|o| o.target));
         let Some(rx) = spawned else { return };
         self.sfx(Sfx::Shuffle);
         self.pending = Some(Pending { rx, obj, round, carry, boards, solver_used, t0: self.now });

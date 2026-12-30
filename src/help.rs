@@ -7,7 +7,7 @@ use crate::app::*;
 use crate::art::{self, Icon};
 use crate::ui::*;
 use macroquad::prelude::*;
-use tstrio_core::{klondike, pyramid, tripeaks, Difficulty, Game, GameKind};
+use tstrio_core::{klondike, pyramid, Difficulty, Game, GameKind};
 
 pub const PAGES: usize = 4;
 
@@ -46,7 +46,7 @@ pub fn words(kind: GameKind, page: usize, r: Rules) -> (&'static str, String) {
         (GameKind::Pyramid, _) => ("A good tip", format!("Pair two pyramid cards before using one from the deck: it opens up more. {}", stuck(r))),
         (GameKind::Tripeaks, 0) => ("The goal", "Clear all three peaks. You can play a face-up card once nothing is lying on top of it.".into()),
         (GameKind::Tripeaks, 1) => {
-            let wrap = if r.wrap { "King and Ace connect too." } else { "King and Ace don't connect at this level." };
+            let wrap = if r.wrap { "King and Ace connect too." } else { "King and Ace don't connect in this game." };
             ("Making moves", format!("Play any card one higher or one lower than the card by the deck. Suits don't matter. {wrap}"))
         }
         (GameKind::Tripeaks, 2) => ("Using the deck", "Nothing fits? Tap the deck for a new card. You go through it only once, so look over the peaks first.".into()),
@@ -82,7 +82,7 @@ impl App {
             GameKind::Pyramid => pyramid::passes(d),
             GameKind::Tripeaks => 1,
         };
-        Rules { draw: o.draw, vegas, passes, wrap: tripeaks::wraps(d), guided: true }
+        Rules { draw: o.draw, vegas, passes, wrap: self.options(kind).wraps(), guided: true }
     }
 
     pub fn open_help(&mut self, kind: GameKind, first: bool) {

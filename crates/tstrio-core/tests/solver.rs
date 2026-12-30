@@ -140,7 +140,7 @@ fn proofs_match_brute_force() {
     deep(|| {
         let (mut won, mut lost) = (0, 0);
         for s in 0..400u32 {
-            let g = if s % 2 == 0 { Game::Pyramid(pyramid::deal(s, Difficulty::Hard)) } else { Game::Tripeaks(tripeaks::deal(s, if s % 4 == 1 { Difficulty::Easy } else { Difficulty::Hard })) };
+            let g = if s % 2 == 0 { Game::Pyramid(pyramid::deal(s, Difficulty::Hard)) } else { Game::Tripeaks(tripeaks::deal_with(s, Difficulty::Hard, s % 4 == 1)) };
             let games = wander(g, s, 40);
             let at = games.last().unwrap();
             let Some(truth) = brute(at, &mut Default::default()) else { continue };

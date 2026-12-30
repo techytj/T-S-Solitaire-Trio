@@ -58,7 +58,15 @@ impl Game {
             }
         }
     }
-    /// A free-play deal; Klondike uses the player's draw count and scoring.
+    /// A free-play deal; Klondike uses the player's draw count and scoring, TriPeaks
+    /// the wrap-around choice.
+    pub fn new_free(kind: GameKind, seed: u32, difficulty: Difficulty, k: klondike::Options, wrap: bool) -> (Game, bool) {
+        if kind == GameKind::Tripeaks {
+            let (s, ok) = tripeaks::new_game_with(seed, difficulty, wrap);
+            return (Game::Tripeaks(s), ok);
+        }
+        Game::new_with(kind, seed, difficulty, k)
+    }
     pub fn new_with(kind: GameKind, seed: u32, difficulty: Difficulty, k: klondike::Options) -> (Game, bool) {
         match kind {
             GameKind::Klondike => {

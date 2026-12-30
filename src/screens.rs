@@ -654,8 +654,9 @@ impl App {
                 let d = *d;
                 let (r, close) = self.dialog("Lose this game?", 460.0, 270.0, true);
                 keep &= !close;
-                let msg = format!("Your {} game isn't finished. Switching to {} ends it, and it counts as a loss in your stats.", d.kind.name(), d.label());
-                self.ui.text_wrap(&msg, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+                let msg = format!("Your {} game isn't finished. Switching ends it, and it counts as a loss in your stats.", d.kind.name());
+                let h = self.ui.text_wrap(&msg, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+                self.ui.text_wrap(&format!("New: {}", d.label()), r.x, r.y + h + 8.0, r.w, 14.5, 22.0, Weight::Medium, TEXT);
                 let bw = (r.w - 10.0) / 2.0;
                 let by = r.bottom() - 46.0;
                 if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Keep game", None, Style::Glass) {
@@ -677,9 +678,10 @@ impl App {
                 }
                 let mut dr = self.draft.unwrap();
                 let kl = k == GameKind::Klondike;
+                let tp = k == GameKind::Tripeaks;
                 // short, wide screens: the rules beside the tiles instead of above
                 let low = self.ui.h < 600.0 && self.ui.w >= 640.0;
-                let (r, close) = self.dialog(&if pick { format!("{} difficulty", k.name()) } else { format!("New {} game", k.name()) }, if low { 760.0 } else { 520.0 }, if low { 400.0 } else if kl { 566.0 } else { 516.0 }, true);
+                let (r, close) = self.dialog(&if pick { format!("{} difficulty", k.name()) } else { format!("New {} game", k.name()) }, if low { 760.0 } else { 520.0 }, if low { 400.0 } else if kl || tp { 566.0 } else { 516.0 }, true);
                 keep &= !close;
                 let side = if low { Rect::new(r.x, r.y, r.w * 0.42, r.h) } else { r };
                 let mut y = r.y;
@@ -695,6 +697,15 @@ impl App {
                     }
                 } else if let Some(i) = self.ui.segmented(Rect::new(side.x, y, side.w, 42.0), &["1 board", "2 boards", "3 boards"], dr.boards as usize - 1) {
                     dr.boards = i as u8 + 1;
+                }
+                if tp {
+                    y += 50.0;
+                    let can = tstrio_core::tripeaks::can_wrap(dr.level);
+                    let sub = if can { "King and Ace connect" } else { "Not available at Grandmaster" };
+                    let q = Rect::new(side.x + 4.0, y, side.w - 8.0, 42.0);
+                    if self.ui.toggle_if(can, q, "Wrap-around", sub, dr.wraps()) {
+                        dr.wrap = !dr.wrap;
+                    }
                 }
                 y += 58.0;
                 let draw3 = kl && dr.draw == 3;
@@ -765,6 +776,9 @@ impl App {
                         s.k_draw = dr.draw;
                     } else {
                         s.boards.insert(k, dr.boards);
+                    }
+                    if tp {
+                        s.t_wrap = dr.wrap;
                     }
                     act = Some(Act::Play(k, shown));
                 }

@@ -53,3 +53,28 @@ fn tough_tiers_and_random() {
     let (g, _) = Game::new_with(GameKind::Klondike, 5, Difficulty::Easy, Options { draw: 3, scoring: Scoring::Standard });
     assert_eq!(g.difficulty(), Difficulty::Medium);
 }
+
+/// TriPeaks wrap-around is the player's choice at every level but Grandmaster, and each
+/// deal is proven under the rule it is played with.
+#[test]
+fn tripeaks_wrap_choice() {
+    let k = Options { draw: 1, scoring: Scoring::Standard };
+    for d in Difficulty::ALL {
+        for wrap in [true, false] {
+            for seed in [11u32, 4_242, 987_654] {
+                let (g, proven) = Game::new_free(GameKind::Tripeaks, seed, d, k, wrap);
+                let Game::Tripeaks(s) = &g else { unreachable!() };
+                assert_eq!(s.wrap, wrap && d != Difficulty::Grandmaster, "{d:?}");
+                assert!(proven && (d == Difficulty::Random || g.solve(150_000).is_some()), "{d:?} wrap {wrap} seed {seed}");
+            }
+        }
+    }
+    // a King takes an Ace only with the rule on
+    use tstrio_core::tripeaks::{deal_with, playable};
+    for seed in 0..200 {
+        let on = playable(&deal_with(seed, Difficulty::Hard, true)).len();
+        let off = playable(&deal_with(seed, Difficulty::Hard, false)).len();
+        assert!(on >= off);
+        assert_eq!(playable(&deal_with(seed, Difficulty::Grandmaster, true)).len(), off);
+    }
+}

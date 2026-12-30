@@ -76,6 +76,8 @@ pub struct Settings {
     pub difficulty: BTreeMap<GameKind, Difficulty>,
     /// Pyramid / TriPeaks: boards per game (1, 2 or 3), as in the APK.
     pub boards: BTreeMap<GameKind, u8>,
+    /// TriPeaks: King and Ace connect in free play (never at Grandmaster).
+    pub t_wrap: bool,
     /// Pyramid: Kings clear themselves as soon as they are free.
     /// no longer used (Kings are cleared by tapping them); kept so older saves still load
     pub auto_kings: bool,
@@ -114,6 +116,7 @@ impl Default for Settings {
             help_seen: Default::default(),
             difficulty: GameKind::ALL.iter().map(|&g| (g, Difficulty::Easy)).collect(),
             boards: BTreeMap::new(),
+            t_wrap: true,
         }
     }
 }

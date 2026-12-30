@@ -4,21 +4,22 @@ use crate::cards::*;
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
-pub fn wraps(d: Difficulty) -> bool {
-    d == Difficulty::Easy
+/// King and Ace may connect at this level (the player can switch it off); never at Grandmaster.
+pub fn can_wrap(d: Difficulty) -> bool {
+    d != Difficulty::Grandmaster
 }
 /// Solver positions a Hard deal must survive before it counts as tough enough.
 pub const HARD_MIN_NODES: u32 = 300;
 
 pub fn level_detail(d: Difficulty) -> &'static str {
     match d {
-        Difficulty::Easy => "King ↔ Ace wraps · obvious moves work",
-        Difficulty::Medium => "No wrap-around · obvious moves work",
-        Difficulty::Hard => "No wrap-around · winnable, tougher deals",
-        Difficulty::Expert => "No wrap-around · winnable, a long hunt",
-        Difficulty::Master => "No wrap-around · very few ways through",
+        Difficulty::Easy => "Obvious moves work",
+        Difficulty::Medium => "Obvious moves work, a little less forgiving",
+        Difficulty::Hard => "Winnable, tougher deals",
+        Difficulty::Expert => "Winnable, a long hunt",
+        Difficulty::Master => "Very few ways through",
         Difficulty::Grandmaster => "No wrap-around · the toughest winnable deals",
-        Difficulty::Random => "No wrap-around · any shuffle · no XP",
+        Difficulty::Random => "Any shuffle · no XP",
     }
 }
 
@@ -85,7 +86,12 @@ pub struct MoveResult {
     pub peak: bool,
 }
 
+/// A deal with wrap-around wherever the level allows it.
 pub fn deal(seed: u32, difficulty: Difficulty) -> State {
+    deal_with(seed, difficulty, true)
+}
+
+pub fn deal_with(seed: u32, difficulty: Difficulty, wrap: bool) -> State {
     let deck = shuffled_deck(seed);
     let mut stock = deck[28..].to_vec();
     stock.reverse();
@@ -93,7 +99,7 @@ pub fn deal(seed: u32, difficulty: Difficulty) -> State {
     State {
         seed,
         difficulty,
-        wrap: wraps(difficulty),
+        wrap: wrap && can_wrap(difficulty),
         cards: deck[..28].to_vec(),
         removed: vec![false; 28],
         stock,
@@ -111,6 +117,12 @@ pub fn deal(seed: u32, difficulty: Difficulty) -> State {
 const HARD_MIN_MOVES: usize = 50;
 
 pub fn new_game(seed: u32, difficulty: Difficulty) -> (State, bool) {
+    new_game_with(seed, difficulty, true)
+}
+
+/// A free-play deal, proven winnable under the wrap-around choice it is played with.
+pub fn new_game_with(seed: u32, difficulty: Difficulty, wrap: bool) -> (State, bool) {
+    let deal = |s: u32, d: Difficulty| deal_with(s, d, wrap);
     if difficulty == Difficulty::Random {
         return (deal(seed, difficulty), true);
     }

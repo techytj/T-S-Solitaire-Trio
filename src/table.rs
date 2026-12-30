@@ -808,6 +808,48 @@ impl App {
                                 "today" => self.scroll = 1.0e6,
                                 "intro" => self.intro = Some(crate::intro::Intro::new(now, true)),
                                 "options" => self.open_modal(Modal::Options(GameKind::Klondike)),
+                                // TriPeaks wrap-around: on by default, remembered, never at Grandmaster
+                                "wrap" => {
+                                    let t = GameKind::Tripeaks;
+                                    self.go_home();
+                                    let was = self.options(t);
+                                    assert!(was.wrap && was.wraps(), "on by default");
+                                    for level in Difficulty::ALL {
+                                        for wrap in [true, false] {
+                                            self.set_options(Draft { level, wrap, ..was });
+                                            self.new_game(t, level, None);
+                                            let (g, ok) = self.pending.take().unwrap().rx.recv().unwrap();
+                                            let Game::Tripeaks(s) = &g else { panic!() };
+                                            assert!(ok && s.wrap == (wrap && level != Difficulty::Grandmaster), "{level:?} {wrap}");
+                                        }
+                                    }
+                                    // a visit to Grandmaster keeps the choice for the other levels
+                                    self.set_options(Draft { level: Difficulty::Grandmaster, ..was });
+                                    assert!(!self.options(t).wraps() && self.options(t).wrap);
+                                    // a started game: switching the rule asks, the same rule doesn't
+                                    self.set_options(was);
+                                    let (g, _) = Game::new_free(t, 7, was.level, self.k_options(), true);
+                                    let mut p = crate::app::Play::new(g.clone(), g);
+                                    p.started = true;
+                                    self.play = Some(p);
+                                    self.persist();
+                                    self.go_home();
+                                    self.choose_options(Draft { wrap: false, ..was }, false);
+                                    assert!(matches!(self.modal, Some(Modal::ConfirmOptions(_))) && self.options(t).wrap, "asks before ending it");
+                                    self.close_modal();
+                                    self.choose_options(Draft { wrap: false, ..was }, true);
+                                    assert!(!self.options(t).wrap && !self.prog.saved_games.contains_key(&t), "switched");
+                                    println!("wrap check passed");
+                                }
+                                "options-tripeaks" => self.open_modal(Modal::Options(GameKind::Tripeaks)),
+                                "options-tripeaks-gm" => {
+                                    self.set_options(Draft { level: Difficulty::Grandmaster, ..self.options(GameKind::Tripeaks) });
+                                    self.open_modal(Modal::Options(GameKind::Tripeaks));
+                                }
+                                "options-tripeaks-sure" => {
+                                    let d = Draft { level: Difficulty::Hard, boards: 3, wrap: false, ..self.options(GameKind::Tripeaks) };
+                                    self.open_modal(Modal::ConfirmOptions(d));
+                                }
                                 "options-pyramid" => self.open_modal(Modal::Options(GameKind::Pyramid)),
                                 "options-sure" | "options-long" => {
                                     let d = Draft { level: Difficulty::Grandmaster, draw: 3, scoring: if scene == "options-sure" { klondike::Scoring::Cumulative } else { klondike::Scoring::Standard }, ..self.options(GameKind::Klondike) };

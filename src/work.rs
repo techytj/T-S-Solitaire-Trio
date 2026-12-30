@@ -15,7 +15,7 @@ pub enum Job {
     Cards { px: u32, face: art::Face, back: String },
     /// the three home cards, `px` wide
     Tiles { px: u32 },
-    Deal { kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, target: Option<season::Target> },
+    Deal { kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, wrap: bool, target: Option<season::Target> },
 }
 
 pub fn tile_pixels(px: u32) -> Vec<Vec<u8>> {
@@ -25,16 +25,16 @@ pub fn tile_h(px: u32) -> u32 {
     (px as f32 * 4.0 / 3.0).round() as u32
 }
 
-fn find_deal(kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, target: Option<season::Target>) -> (Game, bool) {
+fn find_deal(kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, wrap: bool, target: Option<season::Target>) -> (Game, bool) {
     if let Some(t) = target {
         return Game::new_for_goal(kind, seed, difficulty, &t);
     }
     // every hand must be solvable: if no proven deal turned up, try fresh seeds
     // (challenge seeds are fixed, so those keep their deal)
-    let mut g = Game::new_with(kind, seed, difficulty, options);
+    let mut g = Game::new_free(kind, seed, difficulty, options, wrap);
     let mut tries = 0;
     while !g.1 && tries < 8 {
-        g = Game::new_with(kind, crate::app::random_seed(), difficulty, options);
+        g = Game::new_free(kind, crate::app::random_seed(), difficulty, options, wrap);
         tries += 1;
     }
     g
@@ -50,8 +50,8 @@ pub fn tiles(px: u32) -> Option<Receiver<Vec<Vec<u8>>>> {
         (b.len() == n * 3).then(|| b.chunks(n).map(|c| c.to_vec()).collect())
     })
 }
-pub fn deal(kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, target: Option<season::Target>) -> Option<Receiver<(Game, bool)>> {
-    start(Job::Deal { kind, seed, difficulty, options, target }, move || find_deal(kind, seed, difficulty, options, target), |b| serde_json::from_slice(&b).ok())
+pub fn deal(kind: GameKind, seed: u32, difficulty: Difficulty, options: klondike::Options, wrap: bool, target: Option<season::Target>) -> Option<Receiver<(Game, bool)>> {
+    start(Job::Deal { kind, seed, difficulty, options, wrap, target }, move || find_deal(kind, seed, difficulty, options, wrap, target), |b| serde_json::from_slice(&b).ok())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -76,7 +76,7 @@ fn run(job: Job) -> Vec<u8> {
     match job {
         Job::Cards { px, face, back } => CardSet::raster(px, face, &back).to_bytes(),
         Job::Tiles { px } => tile_pixels(px).concat(),
-        Job::Deal { kind, seed, difficulty, options, target } => serde_json::to_vec(&find_deal(kind, seed, difficulty, options, target)).unwrap_or_default(),
+        Job::Deal { kind, seed, difficulty, options, wrap, target } => serde_json::to_vec(&find_deal(kind, seed, difficulty, options, wrap, target)).unwrap_or_default(),
     }
 }
 
@@ -191,10 +191,16 @@ mod tests {
         assert!(CardPixels::from_bytes(vec![1, 2, 3]).is_none());
         let options = klondike::Options { draw: 1, scoring: Default::default() };
         for o in season::challenges_for("2026-12-22", [1; 3]) {
-            let j = Job::Deal { kind: o.game, seed: o.seed, difficulty: o.difficulty, options, target: Some(o.target) };
+            let j = Job::Deal { kind: o.game, seed: o.seed, difficulty: o.difficulty, options, wrap: false, target: Some(o.target) };
             let got: (Game, bool) = serde_json::from_slice(&sent(&j)).unwrap();
             let want = Game::new_for_goal(o.game, o.seed, o.difficulty, &o.target);
             assert_eq!(serde_json::to_string(&got).unwrap(), serde_json::to_string(&want).unwrap());
+        }
+        // free play passes the TriPeaks wrap-around choice along; challenges ignore it
+        for wrap in [true, false] {
+            let j = Job::Deal { kind: GameKind::Tripeaks, seed: 7, difficulty: Difficulty::Hard, options, wrap, target: None };
+            let got: (Game, bool) = serde_json::from_slice(&sent(&j)).unwrap();
+            assert!(got.1 && matches!(got.0, Game::Tripeaks(s) if s.wrap == wrap));
         }
     }
 }

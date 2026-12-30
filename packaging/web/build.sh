@@ -24,7 +24,8 @@ else
 fi
 cp "$(dirname "$MQ")/js/mq_js_bundle.js" "$OUT/"
 cp packaging/web/{index.html,tstrio.js,backup.js,worker.js,manifest.webmanifest} "$OUT/"
-sed "s/@VERSION@/$VERSION/g" packaging/web/install.js > "$OUT/install.js"
+# (a build that is only on your own server: TSTRIO_INSTALL_VERSION= the newest release on GitHub)
+sed "s/@VERSION@/${TSTRIO_INSTALL_VERSION:-$VERSION}/g" packaging/web/install.js > "$OUT/install.js"
 cp assets/icons/tstrio.svg "$OUT/icon.svg"
 cp assets/icons/512x512.png "$OUT/icon-512.png"
 if command -v rsvg-convert >/dev/null; then

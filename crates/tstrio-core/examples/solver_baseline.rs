@@ -12,7 +12,7 @@ fn main() {
         ("pyramid 3 passes", Box::new(|s| Game::Pyramid(pyramid::deal(s, Difficulty::Random)))),
         ("pyramid 2 passes", Box::new(|s| Game::Pyramid(pyramid::deal(s, Difficulty::Hard)))),
         ("tripeaks wrap", Box::new(|s| Game::Tripeaks(tripeaks::deal(s, Difficulty::Easy)))),
-        ("tripeaks no wrap", Box::new(|s| Game::Tripeaks(tripeaks::deal(s, Difficulty::Random)))),
+        ("tripeaks no wrap", Box::new(|s| Game::Tripeaks(tripeaks::deal_with(s, Difficulty::Random, false)))),
     ];
     std::thread::scope(|sc| {
         for (name, make) in &modes {

@@ -543,21 +543,26 @@ impl Ui {
 
     /// On/off switch with a label to its left. Returns true when toggled.
     pub fn toggle(&mut self, r: Rect, label: &str, sub: &str, on: bool) -> bool {
-        let hov = self.hover(r);
+        self.toggle_if(true, r, label, sub, on)
+    }
+    /// A switch that is greyed out and does nothing unless `can`.
+    pub fn toggle_if(&mut self, can: bool, r: Rect, label: &str, sub: &str, on: bool) -> bool {
+        let hov = can && self.hover(r);
+        let a = if can { 1.0 } else { 0.4 };
         if hov {
             self.hand = true;
         }
-        self.text(label, r.x, r.y + if sub.is_empty() { (r.h - 18.0) / 2.0 } else { 2.0 }, 15.0, Weight::Medium, TEXT);
+        self.text(label, r.x, r.y + if sub.is_empty() { (r.h - 18.0) / 2.0 } else { 2.0 }, 15.0, Weight::Medium, with_alpha(TEXT, a));
         if !sub.is_empty() {
             self.text(sub, r.x, r.y + 22.0, 12.5, Weight::Regular, MUTED);
         }
         let (sw, sh) = (46.0, 26.0);
         let sx = r.x + r.w - sw;
         let sy = r.y + (r.h - sh) / 2.0;
-        self.piece(if on { Piece::GOLD } else { Piece::GROOVE }, Rect::new(sx, sy, sw, sh), sh / 2.0, WHITE);
+        self.piece(if on { Piece::GOLD } else { Piece::GROOVE }, Rect::new(sx, sy, sw, sh), sh / 2.0, with_alpha(WHITE, a));
         let kx = if on { sx + sw - sh + 3.0 } else { sx + 3.0 };
-        self.piece(Piece::KNOB, Rect::new(kx, sy + 3.0, sh - 6.0, sh - 6.0), (sh - 6.0) / 2.0, WHITE);
-        let c = self.click(r);
+        self.piece(Piece::KNOB, Rect::new(kx, sy + 3.0, sh - 6.0, sh - 6.0), (sh - 6.0) / 2.0, with_alpha(WHITE, a));
+        let c = can && self.click(r);
         if c {
             self.sounds_clicked = true;
         }
