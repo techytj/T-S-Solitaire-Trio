@@ -73,6 +73,25 @@ pub fn can_install() -> bool {
     }
 }
 
+/// Web: the server keeps a copy of this device's progress (serve.py --saves).
+pub fn can_restore() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        ffi::tstrio_can_restore() != 0
+    }
+}
+/// Shows the copies to pick from.
+pub fn restore() {
+    #[cfg(target_arch = "wasm32")]
+    unsafe {
+        ffi::tstrio_restore()
+    }
+}
+
 /// Opens the browser's installer, or the steps where a page can't do that.
 pub fn install() {
     #[cfg(target_arch = "wasm32")]
@@ -128,6 +147,8 @@ mod ffi {
         pub fn tstrio_can_fullscreen() -> i32;
         pub fn tstrio_can_install() -> i32;
         pub fn tstrio_install();
+        pub fn tstrio_can_restore() -> i32;
+        pub fn tstrio_restore();
         /// byte length of the stored value, or -1 if there is none
         pub fn tstrio_store_len(key: *const u8, key_len: u32) -> i32;
         pub fn tstrio_store_read(key: *const u8, key_len: u32, dst: *mut u8);

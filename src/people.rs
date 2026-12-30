@@ -69,6 +69,8 @@ impl App {
             store::remember_player(slot);
         }
         self.play = None;
+        // (a deal still being made was for the other player)
+        self.pending = None;
         self.home = true;
         self.scroll = 0.0;
         self.events.clear();

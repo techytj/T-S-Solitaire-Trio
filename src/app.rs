@@ -175,6 +175,10 @@ impl Play {
     pub fn elapsed(&self, now: f64) -> f64 {
         self.elapsed_base + self.run_from.map_or(0.0, |t| now - t)
     }
+    /// The id of the daily challenge or event stage this game is for.
+    pub fn goal(&self) -> Option<String> {
+        self.obj.as_ref().map(|o| o.id())
+    }
     pub fn start_timer(&mut self, now: f64) {
         if self.run_from.is_none() && !self.finished {
             self.run_from = Some(now);
@@ -213,6 +217,8 @@ pub struct WinInfo {
     /// the challenge or event stage completed by this win
     pub obj_done: Option<String>,
     pub event_done: Option<&'static str>,
+    /// it was the last of the day's challenges, or of its event
+    pub grand: Option<crate::grand::Grand>,
     pub xp: u64,
     /// a daily challenge or event stage was cleared without meeting its goal
     pub missed: bool,
@@ -252,7 +258,10 @@ pub enum Modal {
     /// the main menu (home) or the More menu (in a game)
     Menu { in_game: bool },
     /// a game is in progress: ask before ending it for a new one
-    ConfirmNew(NewChoice),
+    /// leave the free-play game in progress for a new one?
+    ConfirmNew(GameKind, Difficulty),
+    /// all three dailies or a whole event done (then the results)
+    Grand(WinInfo),
 }
 
 /// The New game box's pending choices (Cancel drops them).
@@ -263,12 +272,6 @@ pub struct Draft {
     pub scoring: klondike::Scoring,
     pub draw: u8,
     pub boards: u8,
-}
-
-/// What to start once the player agrees to leave the game in progress.
-pub enum NewChoice {
-    Play(GameKind, Difficulty),
-    Obj(Objective),
 }
 
 pub struct Toast {
@@ -390,6 +393,8 @@ pub struct App {
     pub cards: Option<CardSet>,
     /// sets made for other sizes, kept so going back to them is instant (oldest first)
     pub spare_cards: Vec<CardSet>,
+    /// the celebration's pictures, while it is open
+    pub grand_art: Option<crate::grand::GrandArt>,
     pub want_px: u32,
     pub want_since: f64,
     pub felt: Option<(String, Texture2D)>,
@@ -564,6 +569,7 @@ impl App {
             fullscreen: false,
             cards_job: None,
             spare_cards: vec![],
+            grand_art: None,
             spare_tiles: None,
             tiles_job: None,
             want_tiles: (0, 0.0),
@@ -634,7 +640,7 @@ impl App {
     }
 
     pub fn persist(&mut self) {
-        let Some((kind, is_obj)) = self.play.as_ref().map(|p| (p.kind(), p.obj.is_some())) else {
+        let Some((kind, goal)) = self.play.as_ref().map(|p| (p.kind(), p.goal())) else {
             if self.script.is_none() {
                 store::save(self.slot, &self.prog);
             }
@@ -655,8 +661,8 @@ impl App {
             hints: p.hints,
             feats: p.feats.clone(),
         });
-        // each game keeps its own game in progress, and its own daily goal
-        self.set_saved(kind, is_obj, saved.as_ref());
+        // each game keeps its own game in progress, and so does every daily goal
+        self.set_saved(kind, goal.as_deref(), saved.as_ref());
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
         }
@@ -711,7 +717,7 @@ impl App {
                 }
                 // (already back on the home screen: nothing pops up over it)
                 Event::Win(_) if self.home => {}
-                Event::Win(w) => self.open_modal(Modal::Win(w)),
+                Event::Win(w) => self.open_grand(w),
                 Event::Sound(s) => self.sfx(s),
                 Event::AutoStep => self.auto_step(),
                 Event::Toast(t) => self.toasts.push(Toast { t0: now, ..t }),
@@ -733,12 +739,12 @@ impl App {
         }
     }
 
-    /// A different daily challenge or event stage in the same game as `o` is in progress.
-    pub fn other_goal_in_progress(&self, o: &Objective) -> bool {
-        let id = o.id();
-        match self.play.as_ref().filter(|p| p.obj.is_some() && p.kind() == o.game) {
-            Some(p) => p.started && !p.finished && p.obj.as_ref().is_some_and(|q| q.id() != id),
-            None => store::saved_goal(&self.prog, o.game).is_some_and(|s| s.started && s.daily.as_deref() != Some(id.as_str())),
+    /// This daily challenge or event stage has been started and not finished.
+    pub fn goal_in_progress(&self, id: &str) -> bool {
+        match self.play.as_ref().filter(|p| p.goal().as_deref() == Some(id)) {
+            Some(p) => (p.started || p.round > 1) && !p.finished,
+            // (asked every frame: a glance at the file, without reading the whole game)
+            None => self.prog.saved_goals.get(id).is_some_and(|v| v["started"] == true || v["round"].as_u64() > Some(1)),
         }
     }
 
@@ -754,8 +760,8 @@ impl App {
     }
 
     /// The same for a game of `k` (free play, or a daily goal) that is saved, not on screen.
-    fn abandon_saved(&mut self, k: GameKind, goal: bool) {
-        let saved = if goal { store::saved_goal(&self.prog, k) } else { store::saved_game(&self.prog, k) };
+    fn abandon_saved(&mut self, k: GameKind, goal: Option<&str>) {
+        let saved = goal.map_or_else(|| store::saved_game(&self.prog, k), |id| store::saved_goal(&self.prog, id));
         let Some(sv) = saved else { return };
         if sv.started {
             self.prog.record_result(k, false, sv.elapsed.round() as u32, sv.game.score());
@@ -768,18 +774,17 @@ impl App {
         self.set_saved(k, goal, None);
     }
 
-    fn set_saved(&mut self, k: GameKind, goal: bool, sv: Option<&Saved>) {
-        if goal {
-            store::set_saved_goal(&mut self.prog, k, sv);
-        } else {
-            store::set_saved(&mut self.prog, k, sv);
+    fn set_saved(&mut self, k: GameKind, goal: Option<&str>, sv: Option<&Saved>) {
+        match goal {
+            Some(id) => store::set_saved_goal(&mut self.prog, id, sv),
+            None => store::set_saved(&mut self.prog, k, sv),
         }
     }
 
-    /// The game on screen is kept in the same place as this one would be: each game
-    /// has one for free play and one for its daily goals.
-    fn same_slot(&self, k: GameKind, goal: bool) -> bool {
-        self.play.as_ref().is_some_and(|p| p.obj.is_some() == goal && p.kind() == k)
+    /// The game on screen is kept in the same place as this one would be: each game has
+    /// one for free play, and every daily goal has its own.
+    fn same_slot(&self, k: GameKind, goal: Option<&str>) -> bool {
+        self.play.as_ref().is_some_and(|p| p.kind() == k && p.goal().as_deref() == goal)
     }
 
     /// Cumulative Vegas: carry this Klondike game's money into the bank.
@@ -818,12 +823,13 @@ impl App {
         } else {
             self.prog.boards(kind)
         };
-        // the three games, and the daily goals of each, are kept apart: switching between them
+        // the three games, and every daily goal, are kept apart: switching between them
         // saves the one on screen instead of ending it
-        if self.same_slot(kind, obj.is_some()) {
+        let goal = obj.as_ref().map(|o| o.id());
+        if self.same_slot(kind, goal.as_deref()) {
             self.abandon_current();
         } else {
-            self.abandon_saved(kind, obj.is_some());
+            self.abandon_saved(kind, goal.as_deref());
             if let Some(p) = &mut self.play {
                 p.pause(self.now);
             }
@@ -847,13 +853,9 @@ impl App {
         // for the rest of the day even if a level-up happens mid-day
         self.prog.lock_day(&o.date);
         // the same goal already under way: carry on with it
-        if store::saved_goal(&self.prog, o.game).is_some_and(|s| s.daily.as_deref() == Some(o.id().as_str()))
-            || self.play.as_ref().is_some_and(|p| !p.finished && p.obj.as_ref().is_some_and(|q| q.id() == o.id()))
-        {
-            if let Some(sv) = store::saved_goal(&self.prog, o.game) {
-                self.resume_from(sv);
-                return;
-            }
+        if let Some(sv) = store::saved_goal(&self.prog, &o.id()) {
+            self.resume_from(sv);
+            return;
         }
         let (k, d) = (o.game, o.difficulty);
         self.new_game(k, d, Some(o));
@@ -922,7 +924,7 @@ impl App {
 
     fn resume_from(&mut self, sv: Saved) {
         // the game on screen is kept somewhere else: save it before switching
-        let switching = self.play.as_ref().is_some_and(|p| !p.finished) && !self.same_slot(sv.game.kind(), sv.daily.is_some());
+        let switching = self.play.as_ref().is_some_and(|p| !p.finished) && !self.same_slot(sv.game.kind(), sv.daily.as_deref());
         if switching {
             if let Some(p) = &mut self.play {
                 p.pause(self.now);
@@ -932,7 +934,7 @@ impl App {
         self.close_modal();
         let now = self.now;
         if let Some(p) = &mut self.play {
-            if !p.finished && p.game.seed() == sv.game.seed() && p.kind() == sv.game.kind() {
+            if !p.finished && p.game.seed() == sv.game.seed() && p.kind() == sv.game.kind() && p.goal() == sv.daily {
                 self.home = false;
                 self.dirty = true;
                 self.instant = true;
@@ -950,7 +952,7 @@ impl App {
             let first = sv.initial.as_ref().unwrap_or(&sv.game);
             let (fresh, _) = Game::new_for_goal(o.game, o.seed, o.difficulty, &o.target);
             if fresh.seed() != first.seed() || fresh.difficulty() != first.difficulty() {
-                store::set_saved_goal(&mut self.prog, sv.game.kind(), None);
+                store::set_saved_goal(&mut self.prog, &o.id(), None);
                 self.start_objective(o);
                 self.toast(Icon::Recycle, "Fresh deal", "Every daily deal is now proven to reach its goal.", false, true);
                 return;
@@ -1051,6 +1053,8 @@ impl App {
     /// on a screen this big.
     fn card_look(&self, kind: GameKind, w: f32, h: f32) -> (u32, art::Face) {
         let card_w = self.geometry_for(kind, w, h).w;
+        // (the web fetches the big-number cards a moment after the rest: the usual ones stand
+        // in until then, under their own name, so they are swapped as soon as it can be done)
         let face = if self.prog.settings.easy_read {
             art::Face::Easy
         } else if card_w < 66.0 {
@@ -1058,6 +1062,7 @@ impl App {
         } else {
             art::Face::Classic
         };
+        let face = if art::face_ready(face) { face } else { art::Face::Classic };
         ((card_w * self.ui.u).round().clamp(16.0, 300.0) as u32, face)
     }
 
@@ -1563,6 +1568,7 @@ impl App {
         }
         let mut obj_done = None;
         let mut event_done = None;
+        let mut grand = None;
         if let Some(o) = self.play.as_ref().unwrap().obj.clone() {
             if won && !self.objective_done(&o) {
                 let f = self.finish_ctx(true, secs, total, base);
@@ -1571,6 +1577,7 @@ impl App {
                         xp += o.xp + if e.is_some() { season::EVENT_BONUS_XP } else { 0 };
                         obj_done = Some(d);
                         event_done = e;
+                        grand = self.grand_for(&o, e);
                     }
                 }
             }
@@ -1590,7 +1597,8 @@ impl App {
         let unlocked = self.unlock(solved, secs, total, true);
         let game_level_after = self.prog.game_level(kind).level;
         let game_level_up = (game_level_after > game_level_before).then_some(game_level_after);
-        self.set_saved(kind, has_obj, None);
+        let goal_id = self.play.as_ref().and_then(|p| p.goal());
+        self.set_saved(kind, goal_id.as_deref(), None);
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
         }
@@ -1599,7 +1607,7 @@ impl App {
             self.celebrate();
             let can_next = kind != GameKind::Klondike && !set_done && !goal;
             let missed = !can_next && self.play.as_ref().unwrap().obj.as_ref().is_some_and(|o| !self.objective_done(o));
-            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, xp, missed, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
+            let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, grand, xp, missed, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
             // the results open as the last cards leave the screen
             let show_at = CELEBRATE_FORM + CELEBRATE_HOLD + CELEBRATE_EXIT_SPREAD + CELEBRATE_EXIT_DUR * 0.6;
             self.later(if self.prog.settings.reduce_motion { 0.4 } else { show_at }, Event::Win(info));
@@ -1886,7 +1894,7 @@ impl App {
             || self.lobby_drag
             || self.lobby_pos != self.lobby_sel as f32
             || self.views.iter().any(|v| v.anim.is_some())
-            || matches!(self.modal, Some(Modal::Naming { .. } | Modal::Help { .. }))
+            || matches!(self.modal, Some(Modal::Naming { .. } | Modal::Help { .. } | Modal::Grand(_)))
             || matches!(self.updater.phase(), crate::update::Phase::Checking | crate::update::Phase::Downloading { .. } | crate::update::Phase::Installing { .. } | crate::update::Phase::Restarting)
             || p.is_some_and(|p| p.auto || p.hint_hold || now - p.hint_t < 5.5 || p.guide.thinking())
             || (p.is_some() && !self.prog.settings.reduce_motion && self.can_finish());

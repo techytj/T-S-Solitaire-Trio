@@ -155,8 +155,10 @@ pub struct Progress {
     /// (versions up to 2.6.4 had this one place for all three games; moved on loading)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_obj: Option<serde_json::Value>,
-    /// JSON of the daily challenge or event stage in progress in each game.
-    pub saved_goals: BTreeMap<GameKind, serde_json::Value>,
+    /// Objective id -> JSON of every daily challenge and event stage in progress. Each one
+    /// keeps its own, so starting one never ends another.
+    /// (versions up to 2.6.6 kept one per game, under the game's name; moved on loading)
+    pub saved_goals: BTreeMap<String, serde_json::Value>,
     /// Player experience points (the level is worked out from this).
     pub xp: u64,
     /// Experience earned in each game (each game has its own level).

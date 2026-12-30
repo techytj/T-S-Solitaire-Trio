@@ -41,8 +41,8 @@ into Applications first rather than running it from the disk image.)
 - **Solver:** shows the next move of a line that wins. If the game can't be won from where you are, it offers to take you back to the last point where it can (and asks first). Hints use it too.
 - **Up to three players,** each with their own progress, levels, victories and settings.
 - **Easy-read cards:** Settings > Cards & table > Large, easy-read cards makes the numbers and suits much bigger, with bolder hint highlights.
-- **Daily event:** a three-stage event every day, one stage per game, with a trophy for finishing it.
-- **Daily challenges:** three a day, one per game, each at a random level from Easy to Expert (at most one Expert a day, with the other two Easy, and never three Medium), each with its own goal. Every daily deal is proven to be able to reach its goal, and the Solver and hints are off for them. A calendar keeps the month, and Bronze, Silver and Gold badges reward perfect days.
+- **Daily event:** a three-stage event every day, one stage per game, with a trophy for finishing it. It ends in a full-screen celebration, and so does finishing all three daily challenges.
+- **Daily challenges:** three a day, one per game, each at a random level from Easy to Expert (at most one Expert a day, with the other two Easy, and never three Medium), each with its own goal. Every daily deal is proven to be able to reach its goal, and the Solver and hints are off for them. A calendar keeps the month, and Bronze, Silver and Gold badges reward perfect days. Each challenge and event stage keeps its own game in progress, so you can switch between them freely.
 - **A level in each game:** Klondike, Pyramid and TriPeaks each level up on their own. Every win, challenge and event stage earns XP in the game you played, and the level is shown on that game's card on the home screen, with a light round the level's frame that fills up towards the next one.
 - **How to play:** four short picture panels for each game, matched to your level and options. Tap the ? beside a game's name, or More > How to play during a game (F1 on a keyboard); the clock waits.
 - **Undo:** takes back one move at a time, in every game and mode.
@@ -65,6 +65,8 @@ packaging/build-linux.sh                      # deb, rpm and tar.gz (not yet upd
 ```
 
 `packaging/web/build.sh` makes the web version (a folder for any static web server, plus a zip). It needs `lame` and rustup's `wasm32-unknown-unknown` target.
+
+Deleting the web app from a phone or iPad also deletes its progress. If you serve it with `packaging/web/serve.py --saves` (or set `TSTRIO_WEB_SAVES=1` for `deploy.sh`), the server keeps a copy of each device's progress and a fresh app offers to restore it. There are no passwords, so only use that on a home network.
 
 `tstrio --bench [seconds]` opens the home screen and each game with vsync off and prints frame times.
 

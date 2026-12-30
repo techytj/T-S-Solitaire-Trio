@@ -19,6 +19,7 @@ mod update;
 mod screens;
 mod sound;
 mod store;
+mod grand;
 mod table;
 mod tex;
 mod ui;
@@ -184,8 +185,15 @@ async fn run() {
         }
         web::LOADING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         macroquad::experimental::coroutines::start_coroutine(async {
-            if let Ok(bin) = macroquad::file::load_file("art-extra.bin").await {
-                art::prebuilt::load(&bin);
+            // (a phone just waking up can fail the first time)
+            for _ in 0..5 {
+                if let Ok(bin) = macroquad::file::load_file("art-extra.bin").await {
+                    art::prebuilt::load(&bin);
+                    break;
+                }
+                for _ in 0..120 {
+                    next_frame().await;
+                }
             }
             web::LOADING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         });

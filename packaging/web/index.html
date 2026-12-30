@@ -77,8 +77,15 @@
   .ts-sheet li i { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: rgba(232,200,119,.15); }
   .ts-sheet svg { width: 24px; fill: none; stroke: #FFD97A; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .ts-sheet .ts-note { font-size: 13px; }
+  .ts-save { box-sizing: border-box; width: 100%; font: inherit; color: #F6F1E4; text-align: left; border: 1px solid rgba(232,200,119,.28); border-radius: 18px; padding: 12px 14px; cursor: pointer;
+    background: rgba(255,255,255,.06); display: flex; align-items: center; gap: 14px; touch-action: manipulation; }
+  .ts-save:active { background: rgba(232,200,119,.16); }
+  @media (hover: hover) { .ts-save:hover { background: rgba(232,200,119,.12); } }
+  .ts-save i { flex: none; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: rgba(232,200,119,.15); }
+  .ts-save b { display: block; font-weight: 600; } .ts-save span span { display: block; font-size: 13px; color: #A9B4CC; }
+  .ts-saves { display: grid; gap: 8px; }
   .ts-sheet a.ts-gold { display: grid; place-items: center; text-decoration: none; }
-  .ts-card button:focus-visible, .ts-sheet button:focus-visible, .ts-sheet a:focus-visible { outline: 2px solid #FFF0BE; outline-offset: 2px; }
+  .ts-card button:focus-visible, .ts-sheet button:focus-visible, .ts-save:focus-visible, .ts-sheet a:focus-visible { outline: 2px solid #FFF0BE; outline-offset: 2px; }
   @media (min-width: 640px) and (min-height: 560px) { .ts-back { align-items: center; } }
   @media (min-width: 1000px) and (min-height: 560px) { .ts-card { left: auto; right: 16px; bottom: 16px; width: 390px; transform: translateY(30px); } .ts-card.in { transform: none; } }
   @media (max-height: 480px) { .ts-card { bottom: 10px; } .ts-sheet { padding: 16px 20px; gap: 8px; } }
@@ -94,6 +101,7 @@
 </div>
 <script src="mq_js_bundle.js"></script>
 <script src="install.js"></script>
+<script src="backup.js"></script>
 <script src="tstrio.js"></script>
 <script>
   const splash = document.getElementById("splash");
@@ -105,7 +113,7 @@
     const ready = setInterval(() => {
       if (typeof wasm_exports === "undefined" || !wasm_exports) return;
       clearInterval(ready);
-      setTimeout(() => { splash.classList.add("gone"); setTimeout(() => { splash.remove(); canvas.focus(); tstrioShown(); }, 700); }, 900);
+      setTimeout(() => { splash.classList.add("gone"); setTimeout(() => { splash.remove(); canvas.focus(); tstrioShown(); tstrioBackup.welcome(); }, 700); }, 900);
       setTimeout(() => work.open(), 300); // the helper that draws cards and finds deals
     }, 100);
   }

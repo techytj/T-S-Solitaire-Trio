@@ -109,6 +109,17 @@ fn card_corners() -> &'static [u8] {
     })
 }
 
+/// This face's pictures have arrived (always, except on the web just after starting).
+pub fn face_ready(face: Face) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return prebuilt::has(&face.name(0));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = face;
+        true
+    }
+}
+
 /// A card picture (`classic-7H`, `back-trio`) at w x h.
 pub fn card_picture(name: &str, w: u32, h: u32) -> Vec<u8> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -205,6 +216,34 @@ pub fn logo_cards() -> [Texture2D; 3] {
 }
 
 /// A built-in JPEG as RGB pixels, with its size.
+/// The celebration's prize, 512 x 512: the trophy for an event, the crowned medal for a
+/// day's challenges (rendered by packaging/art/grand.py).
+pub fn prize(event: bool) -> Texture2D {
+    let (pic, mask): (&[u8], &[u8]) = if event {
+        (include_bytes!("../assets/grand/event.jpg"), include_bytes!("../assets/grand/event-mask.png"))
+    } else {
+        (include_bytes!("../assets/grand/day.jpg"), include_bytes!("../assets/grand/day-mask.png"))
+    };
+    let (rgb, w, h) = jpeg(pic);
+    let mask = png(mask).0;
+    let px: Vec<u8> = rgb.chunks_exact(3).zip(mask.chunks_exact(4)).flat_map(|(c, m)| [c[0], c[1], c[2], m[0]]).collect();
+    texture_of(&px, w, h)
+}
+
+/// A fan of soft white rays fading outwards, to tint and turn behind the prize.
+pub fn rays() -> Texture2D {
+    const N: usize = 256;
+    let mut px = Vec::with_capacity(N * N * 4);
+    for i in 0..N * N {
+        let (x, y) = ((i % N) as f32 + 0.5 - N as f32 / 2.0, (i / N) as f32 + 0.5 - N as f32 / 2.0);
+        let r = x.hypot(y) / (N as f32 / 2.0);
+        let ray = ((y.atan2(x) * 14.0).cos() * 0.5 + 0.5).powf(1.6);
+        let a = (1.0 - r).clamp(0.0, 1.0).powf(1.5) * (0.16 + 0.84 * ray);
+        px.extend([255, 255, 255, (a * 255.0) as u8]);
+    }
+    texture_of(&px, N as u32, N as u32)
+}
+
 fn jpeg(bytes: &[u8]) -> (Vec<u8>, u32, u32) {
     use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
@@ -747,6 +786,10 @@ pub mod prebuilt {
                 i += len;
             }
         });
+    }
+
+    pub fn has(name: &str) -> bool {
+        ART.with(|a| a.borrow().contains_key(&super::svg_key(name)))
     }
 
     /// A stored card picture as it is (JPEG).

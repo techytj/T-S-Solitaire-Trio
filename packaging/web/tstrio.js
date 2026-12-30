@@ -71,8 +71,13 @@ miniquad_add_plugin({
       pending = null;
     };
     importObject.env.tstrio_store_write = (kp, kl, vp, vl) => {
-      try { localStorage.setItem(str(kp, kl), str(vp, vl)); } catch (e) { console.warn("Couldn't save progress", e); }
+      if (tstrioBackup.restoring) return; // the page is about to start again with other progress
+      const k = str(kp, kl);
+      try { localStorage.setItem(k, str(vp, vl)); } catch (e) { console.warn("Couldn't save progress", e); }
+      tstrioBackup.changed(k);
     };
+    importObject.env.tstrio_can_restore = () => (tstrioBackup.on() ? 1 : 0);
+    importObject.env.tstrio_restore = () => tstrioBackup.choose();
   },
 });
 

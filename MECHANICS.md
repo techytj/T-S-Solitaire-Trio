@@ -155,6 +155,9 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
   moment they are met (`Target::reach_score`, `cards`, counted from `Game::cleared`); Board goals need every board
   (`Target::boards`, each board a fixed deal from the challenge seed). The type shows in the calendar and game header.
 - Daily event: 3 stages (Easy/Medium/Hard), 12 event names, trophy on completion.
+- Each challenge and event stage has its own game in progress (`saved_goals`, by objective id, newest 60 kept), beside
+  one free-play game per game (`saved_games`); nothing started ends another (`--shot switch`).
+- The third challenge of a day, or an event's last stage, opens the celebration (`src/grand.rs`) before the results.
 - Month badges: Bronze 10, Silver 20, Gold every day of perfect days.
 - 40 achievements (`progress.rs ACHIEVEMENTS`, 1,070 points), modelled on the APK's:
   Klondike 10/100 wins, J-Q-K of a suit to a foundation back to back, win never having more than 7 cards in a

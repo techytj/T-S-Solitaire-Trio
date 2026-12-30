@@ -123,7 +123,7 @@
         [share, "Tap Share in the browser's bar. It may be behind the \u2022\u2022\u2022 button."],
         [plus, "Choose Add to Home Screen, then Add. Leave Open as Web App on if you see it."],
         [play, "Open the game from its new icon while you're still connected, and wait for \u201cReady to play offline\u201d."],
-      ], store.get("tstrio.progress") ? "The icon keeps its own progress, so it starts fresh." : "Always play from the icon: it keeps its own progress.");
+      ], store.get("tstrio.progress") ? (tstrioBackup.on() ? "When it opens, tap Restore to bring your progress along." : "The icon keeps its own progress, so it starts fresh.") : "Always play from the icon: it keeps its own progress.");
     } else {
       showSteps("Install the game", "It gets its own icon and plays without a connection.", [
         [dots, "Open the browser's menu."],

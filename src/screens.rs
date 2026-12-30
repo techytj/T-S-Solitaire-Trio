@@ -86,8 +86,7 @@ fn subtitle(g: &Game) -> String {
 impl App {
     pub(crate) fn apply(&mut self, a: Act) {
         match a {
-            Act::Play(k, d) if self.game_in_progress(k) => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
-            Act::Obj(o) if self.other_goal_in_progress(&o) => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
+            Act::Play(k, d) if self.game_in_progress(k) => self.open_modal(Modal::ConfirmNew(k, d)),
             Act::Play(k, d) | Act::PlayNow(k, d) => self.new_game(k, d, None),
             Act::Obj(o) | Act::ObjNow(o) => self.start_objective(o),
             Act::Restart => self.restart(),
@@ -614,6 +613,12 @@ impl App {
                 self.calendar_body(r, &mut yy, &mut mm, &mut s, &mut act);
                 next = Some(Modal::Calendar { y: yy, m: mm, sel: s });
             }
+            Modal::Grand(info) => {
+                if info.grand.as_ref().is_none_or(|g| self.grand_body(g)) {
+                    self.ui.sounds_clicked = true;
+                    self.collect_grand(info.clone());
+                }
+            }
             Modal::Win(info) => {
                 let title = match info.kind {
                     _ if info.goal => "Challenge complete!",
@@ -627,17 +632,10 @@ impl App {
             }
             Modal::Stuck => keep &= self.stuck_body(&mut act),
             Modal::Rescue => keep &= self.rescue_body(&mut act),
-            Modal::ConfirmNew(choice) => {
-                let cur = match choice {
-                    NewChoice::Play(k, _) => *k,
-                    NewChoice::Obj(o) => o.game,
-                };
+            Modal::ConfirmNew(cur, d) => {
                 let (r, close) = self.dialog("Leave this game?", 460.0, 250.0, true);
                 keep &= !close;
-                let what = match choice {
-                    NewChoice::Play(k, d) => format!("a new {} {} game", d.label(), k.name()),
-                    NewChoice::Obj(o) => format!("this {}", o.title().to_lowercase()),
-                };
+                let what = format!("a new {} {} game", d.label(), cur.name());
                 let msg = format!(
                     "Your {} game is still in progress. Starting {what} ends it, and it counts as a loss in your stats.",
                     cur.name()
@@ -649,10 +647,7 @@ impl App {
                     keep = false;
                 }
                 if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Start new", None, Style::Gold) {
-                    act = Some(match choice {
-                        NewChoice::Play(k, d) => Act::PlayNow(*k, *d),
-                        NewChoice::Obj(o) => Act::ObjNow(o.clone()),
-                    });
+                    act = Some(Act::PlayNow(*cur, *d));
                 }
             }
             Modal::NewGame(k) => {
@@ -975,6 +970,13 @@ impl App {
                 y += 20.0;
                 self.ui.text("Progress", x, y, 15.0, Weight::Semi, GILT2);
                 y += 24.0;
+                if crate::web::can_restore() {
+                    y += self.ui.text_wrap("A copy is kept on your game server, in case this app is deleted.", x, y, w, 13.0, 19.0, Weight::Regular, MUTED) + 8.0;
+                    if self.ui.button(Rect::new(x, y, 190.0, 40.0), "Restore progress", None, Style::Glass) {
+                        crate::web::restore();
+                    }
+                    y += 58.0;
+                }
                 self.ui.text("Erases levels, statistics and victories.", x, y, 13.0, Weight::Regular, MUTED);
                 y += 28.0;
                 let label = if *confirm { "Click again to erase all progress" } else { "Reset all progress" };
@@ -1365,7 +1367,7 @@ impl App {
             let br = Rect::new(r.x + r.w - 88.0, y + (rh - 6.0 - 30.0) / 2.0, 80.0, 30.0);
             if done {
                 self.ui.text_r("Done", r.x + r.w - 14.0, y + (rh - 6.0) / 2.0 - 8.0, 13.0, Weight::Medium, GILT2);
-            } else if self.ui.button(br, "Play", None, Style::Gold) {
+            } else if self.ui.button(br, if self.goal_in_progress(&o.id()) { "Continue" } else { "Play" }, None, Style::Gold) {
                 *act = Some(Act::Obj(o.clone()));
             }
             y += rh;

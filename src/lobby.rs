@@ -453,7 +453,7 @@ impl App {
             self.ring(c, 17.0, 3.0, if ok { 1.0 } else { 0.0 }, rgba(ACCENT[gi], 1.0));
             let icon = if ok { Icon::Check } else { [Icon::Suit(0), Icon::Pyramid, Icon::Peaks][gi] };
             self.ui.icon(icon, c.x - 9.0, c.y - 9.0, 18.0, rgba(ACCENT[gi], 1.0));
-            let tag = if ok { "Done".to_string() } else { format!("+{} XP", fmt_num(o.xp as i64)) };
+            let tag = if ok { "Done".to_string() } else if self.goal_in_progress(&o.id()) { "Continue".to_string() } else { format!("+{} XP", fmt_num(o.xp as i64)) };
             let room = w - 48.0 - 10.0 - self.ui.measure(&tag, 13.0, Weight::Semi);
             let mut title = o.title();
             if self.ui.measure(&title, 14.5, Weight::Semi) > room {
@@ -489,7 +489,8 @@ impl App {
         self.ui.icon(Icon::Crown, x, ty - 1.0, 18.0, violet);
         let nm = self.fit(ev.name, w - 120.0, 14.5);
         self.ui.text(&nm, x + 28.0, ty, 14.5, Weight::Semi, TEXT);
-        let go = if stage >= n { "Complete".to_string() } else { format!("Play stage {}", stage + 1) };
+        let going = ev.stages.get(stage).is_some_and(|o| self.goal_in_progress(&o.id()));
+        let go = if stage >= n { "Complete".to_string() } else { format!("{} stage {}", if going { "Continue" } else { "Play" }, stage + 1) };
         self.ui.text_r(&go, x + w, ty + 1.0, 13.0, Weight::Semi, if stage >= n { GILT2 } else { violet });
         let sy = (ty + 46.0).min(q.bottom() - 16.0);
         for j in 0..n {

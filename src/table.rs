@@ -102,7 +102,10 @@ impl App {
             set_fullscreen(self.fullscreen);
         }
         if is_key_pressed(KeyCode::Escape) {
-            if self.modal.is_some() {
+            if let Some(Modal::Grand(w)) = &self.modal {
+                let w = w.clone();
+                self.collect_grand(w);
+            } else if self.modal.is_some() {
                 self.close_modal();
             } else if !self.home && self.play.is_some() {
                 self.go_home();
@@ -682,7 +685,7 @@ impl App {
 
     fn draw_toasts(&mut self) {
         // the win screen lists these itself, and its buttons must stay clear
-        if matches!(self.modal, Some(Modal::Win(_))) {
+        if matches!(self.modal, Some(Modal::Win(_) | Modal::Grand(_))) {
             return;
         }
         let now = self.now;
@@ -786,7 +789,7 @@ impl App {
                         let kind = match scene.as_str() {
                             "pyramid" | "pair" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "grand-day" | "grand-event" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -872,6 +875,25 @@ impl App {
                     1 if now - t > 2.6 => {
                         if self.play.is_some() {
                             match scene.as_str() {
+                                // the last of today's challenges, or of its event, is met
+                                "grand-day" | "grand-event" => {
+                                    let day = self.today.key();
+                                    let mut o = if scene == "grand-day" {
+                                        for slot in 1..3 {
+                                            self.prog.mark_challenge(&day, slot, tstrio_core::progress::DailyRecord { score: 900, seconds: 80 });
+                                        }
+                                        self.prog.challenges(&day)[0].clone()
+                                    } else {
+                                        for s in 0..2 {
+                                            self.prog.mark_event_stage(&day, s);
+                                        }
+                                        self.prog.event(&day).stages[2].clone()
+                                    };
+                                    o.target = Default::default();
+                                    let p = self.play.as_mut().unwrap();
+                                    (p.obj, p.started, p.elapsed_base) = (Some(o), true, 154.0);
+                                    self.finish(true);
+                                }
                                 "win" | "solver-win" | "pyramid-win" | "tripeaks-win" => {
                                     if scene == "solver-win" {
                                         // deals start with the solver off: switch it on, then the win must earn nothing
@@ -947,7 +969,7 @@ impl App {
                                     assert!(self.prog.stats(k).streak == 3 && self.prog.stats(y).streak == 3, "nothing counts as a loss");
                                     // a new Klondike does end the saved one: ask first, then count the loss
                                     self.apply(Act::Play(k, Difficulty::Easy));
-                                    assert!(matches!(self.modal, Some(Modal::ConfirmNew(_))), "asks before ending a game");
+                                    assert!(matches!(self.modal, Some(Modal::ConfirmNew(..))), "asks before ending a game");
                                     self.modal = None;
                                     deal(self, Act::PlayNow(k, Difficulty::Easy));
                                     assert!(self.prog.stats(k).streak == 0 && self.prog.stats(y).streak == 3, "a loss in Klondike only");
@@ -981,6 +1003,26 @@ impl App {
                                     }
                                     assert!(self.prog.stats(k).streak == 3 && self.prog.stats(y).streak == 3, "no challenge counts as a loss");
                                     assert!(self.prog.saved_games.len() == 2 && self.prog.saved_goals.len() == 2, "all four are kept");
+                                    // nor does Klondike's challenge stand in the way of the event stage
+                                    // or another day's challenge in Klondike itself
+                                    let day = crate::app::today().key();
+                                    let stage = self.prog.event(&day).stages.iter().find(|o| o.game == k).unwrap().clone();
+                                    let old = self.prog.challenges("2026-12-01").iter().find(|o| o.game == k).unwrap().clone();
+                                    let mut kept = vec![(goal(k), left[0].clone())];
+                                    for o in [stage, old] {
+                                        self.go_home();
+                                        deal(self, Act::Obj(o.clone()));
+                                        let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                        self.do_move(m, true, true);
+                                        kept.push((o, board(self)));
+                                    }
+                                    for (o, b) in &kept {
+                                        self.go_home();
+                                        self.apply(Act::Obj(o.clone()));
+                                        let p = self.play.as_ref().unwrap();
+                                        assert!(self.modal.is_none() && self.pending.is_none() && p.goal() == Some(o.id()) && board(self) == *b, "{} is as it was left", o.id());
+                                    }
+                                    assert!(self.prog.stats(k).streak == 3 && self.prog.saved_goals.len() == 4, "none of them ended another");
                                     // nothing of a game left behind opens over the home screen
                                     self.go_home();
                                     self.events.clear();
@@ -1063,7 +1105,7 @@ impl App {
                                     if let Some(m) = self.play.as_ref().unwrap().game.hint() {
                                         self.do_move(m, true, true);
                                     }
-                                    self.open_modal(Modal::ConfirmNew(NewChoice::Play(GameKind::Klondike, Difficulty::Hard)));
+                                    self.open_modal(Modal::ConfirmNew(GameKind::Klondike, Difficulty::Hard));
                                 }
                                 "pyramid-boards" => {
                                     if let Some(p) = self.play.as_mut() {
@@ -1105,9 +1147,17 @@ impl App {
                         }
                         next(self, 2);
                     }
-                    2 if now - t > if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "retry" { 3.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
+                    2 if now - t > if scene.starts_with("grand") {
+                        // (TSTRIO_GRAND_AT: how far into the celebration)
+                        let at = std::env::var("TSTRIO_GRAND_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
+                        if matches!(self.modal, Some(Modal::Grand(_))) { self.modal_t - t + at } else { 30.0 }
+                    } else if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "retry" { 3.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
                         save_png(&out);
                         println!("saved {out}");
+                        if scene.starts_with("grand") && !matches!(self.modal, Some(Modal::Grand(_))) {
+                            println!("the celebration did not open: FAILED");
+                            self.exit_code = 1;
+                        }
                         if scene == "retry" {
                             let p = self.play.as_ref().unwrap();
                             let ok = p.round == 1 && p.carry == 0 && p.boards == 2 && p.history.is_empty() && p.obj.is_some() && format!("{:?}", p.game) == self.naming;

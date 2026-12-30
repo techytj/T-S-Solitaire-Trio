@@ -33,6 +33,8 @@ pub enum Sfx {
     Peak,
     Achievement,
     Win,
+    /// all three dailies or a whole event done
+    Grand,
     Lose,
 }
 
@@ -67,6 +69,7 @@ impl Sfx {
             Sfx::Peak,
             Sfx::Achievement,
             Sfx::Win,
+            Sfx::Grand,
             Sfx::Lose,
         ];
         v.extend((0..TAKES).flat_map(|n| [Sfx::Flip(n), Sfx::Place(n)]));
@@ -595,6 +598,34 @@ pub fn render(fx: Sfx) -> (Vec<f32>, Vec<f32>) {
                 s.bell(at, note(st, 523.25), 0.018, 0.6);
             }
             s.noise(t + 0.5, Noise { freq: 9000.0, q: 0.4, dur: 1.5, gain: 0.03, attack: 0.45, wet: true, ..Default::default() });
+        }
+        Sfx::Grand => {
+            // a harp run up to the prize landing (0.6 s), a note for each of the three
+            // ticks (0.95, 1.2, 1.45), then the full chord (see grand.rs)
+            for (i, m) in [48, 52, 55, 60, 64, 67, 72, 76, 79, 84].into_iter().enumerate() {
+                s.pluck(t + 0.06 + i as f32 * 0.052, HARP, m, 0.10 + 0.008 * i as f32, -0.45 + 0.09 * i as f32, 1.2);
+            }
+            let mut chord = |at: f32, vibes: &[i32], harp: &[i32], g: f32, ring: f32| {
+                for (i, &m) in vibes.iter().enumerate() {
+                    s.pluck(at + i as f32 * 0.008, VIBES, m, g * 0.15, -0.2, ring);
+                }
+                for (i, &m) in harp.iter().enumerate() {
+                    s.pluck(at + i as f32 * 0.024, HARP, m, g * 0.17, -0.35 + 0.8 * i as f32 / harp.len() as f32, ring);
+                }
+            };
+            chord(t + 0.6, &[60, 64, 67], &[36, 48, 55, 72], 1.0, 1.4);
+            chord(t + 0.95, &[65, 69], &[53, 77], 0.85, 0.9);
+            chord(t + 1.2, &[67, 71], &[55, 79], 0.9, 0.9);
+            chord(t + 1.45, &[69, 74], &[57, 81], 0.95, 0.9);
+            chord(t + 1.75, &[60, 64, 67, 72], &[36, 48, 55, 60, 64, 67, 72, 76, 79, 84], 1.0, 3.0);
+            pad(&mut s, t + 0.6, &[261.63, 329.63, 392.0], 1.3, 0.018);
+            pad(&mut s, t + 1.6, &[261.63, 329.63, 392.0, 523.25], 3.0, 0.026);
+            s.noise(t + 0.5, Noise { freq: 9000.0, q: 0.4, dur: 0.9, gain: 0.03, attack: 0.12, wet: true, ..Default::default() });
+            for _ in 0..16 {
+                let at = t + s.rng.range(1.9, 3.6);
+                let st = s.rng.range(10.0, 17.0) as i32;
+                s.bell(at, note(st, 523.25), 0.014, 0.6);
+            }
         }
         Sfx::Lose => {
             for (i, f) in [392.0, 349.23, 311.13].iter().enumerate() {

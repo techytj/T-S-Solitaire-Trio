@@ -235,14 +235,23 @@ pub fn load(slot: usize) -> Progress {
             if s.daily.is_none() {
                 p.saved_games.entry(s.game.kind()).or_insert(v);
             } else {
-                p.saved_goals.entry(s.game.kind()).or_insert(v);
+                p.saved_goals.entry(s.daily.unwrap_or_default()).or_insert(v);
             }
         }
     }
     // the same for the one daily challenge or event stage
     if let Some(v) = p.saved_obj.take() {
-        if let Ok(s) = serde_json::from_value::<Saved>(v.clone()) {
-            p.saved_goals.entry(s.game.kind()).or_insert(v);
+        if let Some(id) = serde_json::from_value::<Saved>(v.clone()).ok().and_then(|s| s.daily) {
+            p.saved_goals.entry(id).or_insert(v);
+        }
+    }
+    // (up to 2.6.6: one for each game, under the game's name)
+    for k in GameKind::ALL {
+        let name = serde_json::to_value(k).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default();
+        if let Some(v) = p.saved_goals.remove(&name) {
+            if let Some(id) = serde_json::from_value::<Saved>(v.clone()).ok().and_then(|s| s.daily) {
+                p.saved_goals.entry(id).or_insert(v);
+            }
         }
     }
     // (one that can't be read couldn't be continued either)
@@ -276,17 +285,24 @@ pub fn set_saved(p: &mut Progress, k: GameKind, s: Option<&Saved>) {
     };
 }
 
-/// The daily challenge or event stage in progress in game `k` (kept apart from free play).
-pub fn saved_goal(p: &Progress, k: GameKind) -> Option<Saved> {
-    p.saved_goals.get(&k).cloned().and_then(|v| serde_json::from_value(v).ok())
+/// The daily challenge or event stage `id` in progress (each one is kept apart from
+/// the others and from free play).
+pub fn saved_goal(p: &Progress, id: &str) -> Option<Saved> {
+    p.saved_goals.get(id).cloned().and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub fn set_saved_goal(p: &mut Progress, k: GameKind, s: Option<&Saved>) {
+pub fn set_saved_goal(p: &mut Progress, id: &str, s: Option<&Saved>) {
     match s.and_then(|s| serde_json::to_value(s).ok()) {
-        Some(v) => p.saved_goals.insert(k, v),
-        None => p.saved_goals.remove(&k),
+        Some(v) => p.saved_goals.insert(id.to_string(), v),
+        None => p.saved_goals.remove(id),
     };
+    // far more than anyone keeps going at once: the oldest days make way first
+    while p.saved_goals.len() > GOALS {
+        let Some(old) = p.saved_goals.keys().filter(|k| *k != id).min_by_key(|k| k.split(':').nth(1).unwrap_or("").to_string()).cloned() else { break };
+        p.saved_goals.remove(&old);
+    }
 }
+const GOALS: usize = 60;
 
 #[cfg(test)]
 mod tests {
@@ -341,8 +357,27 @@ mod tests {
         let old = serde_json::json!({ "game": game, "elapsed": 5.0, "daily": "c:2026-12-29:0", "started": true });
         save(0, &Progress { saved_obj: Some(old), ..named("Ann") });
         let p = load(0);
-        assert!(p.saved_obj.is_none() && p.saved_games.is_empty() && saved_goal(&p, GameKind::Pyramid).is_none());
-        assert!(saved_goal(&p, GameKind::Klondike).is_some_and(|s| s.elapsed == 5.0 && s.daily.is_some()));
+        assert!(p.saved_obj.is_none() && p.saved_games.is_empty() && p.saved_goals.len() == 1);
+        assert!(saved_goal(&p, "c:2026-12-29:0").is_some_and(|s| s.elapsed == 5.0 && s.daily.is_some()));
+        // 2.6.5 and 2.6.6 kept one in each game: now each challenge has its own place
+        let goal = |id: &str, secs: f64| serde_json::json!({ "game": game, "elapsed": secs, "daily": id, "started": true });
+        let mut raw = serde_json::to_value(named("Ann")).unwrap();
+        raw["saved_goals"] = serde_json::json!({ "klondike": goal("c:2026-12-29:0", 5.0), "tripeaks": goal("e:2026-12-29:2", 6.0) });
+        write_text("progress", &raw.to_string());
+        let mut p = load(0);
+        assert!(p.name == "Ann" && p.saved_goals.len() == 2);
+        assert!(saved_goal(&p, "c:2026-12-29:0").is_some_and(|s| s.elapsed == 5.0) && saved_goal(&p, "e:2026-12-29:2").is_some_and(|s| s.elapsed == 6.0));
+        // the same game's daily and event, and another day's, side by side
+        let mut s = saved_goal(&p, "c:2026-12-29:0").unwrap();
+        for id in ["e:2026-12-29:0", "c:2026-12-28:0"] {
+            s.daily = Some(id.into());
+            set_saved_goal(&mut p, id, Some(&s));
+        }
+        assert_eq!(p.saved_goals.len(), 4);
+        // players share nothing
+        save(1, &named("Bob"));
+        save(0, &p);
+        assert!(load(1).saved_goals.is_empty() && load(0).saved_goals.len() == 4);
 
         std::env::remove_var("TSTRIO_DATA_DIR");
         let _ = std::fs::remove_dir_all(&dir);
