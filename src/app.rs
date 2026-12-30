@@ -251,6 +251,10 @@ pub enum Modal {
     Rescue,
     /// level picker for a new deal of this game
     NewGame(GameKind),
+    /// the same choices from the home screen: OK keeps them for the next Play
+    Options(GameKind),
+    /// those choices would end the game in progress: sure?
+    ConfirmOptions(Draft),
     /// who is playing? `erase`: asking whether to erase this player
     Players { erase: Option<usize> },
     /// typing a player's name
@@ -264,14 +268,40 @@ pub enum Modal {
     Grand(WinInfo),
 }
 
-/// The New game box's pending choices (Cancel drops them).
-#[derive(Clone, Copy)]
+/// The New game and difficulty boxes' pending choices (Cancel drops them).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draft {
     pub kind: GameKind,
     pub level: Difficulty,
     pub scoring: klondike::Scoring,
     pub draw: u8,
     pub boards: u8,
+}
+
+impl Draft {
+    /// Draw 3 has no Easy deals, Klondike is always one board, and only Klondike has rules.
+    fn fitted(mut self) -> Draft {
+        if self.kind == GameKind::Klondike {
+            self.level = klondike::fit_level(self.level, self.draw);
+            self.boards = 1;
+        }
+        self
+    }
+    /// "Hard · Draw 3", "Easy · 2 boards".
+    pub fn label(&self) -> String {
+        let mut t = self.level.label().to_string();
+        if self.kind == GameKind::Klondike {
+            t += &format!(" · Draw {}", self.draw);
+            match self.scoring {
+                klondike::Scoring::Standard => {}
+                klondike::Scoring::Vegas => t += " · Las Vegas",
+                klondike::Scoring::Cumulative => t += " · Cumulative Vegas",
+            }
+        } else if self.boards > 1 {
+            t += &format!(" · {} boards", self.boards);
+        }
+        t
+    }
 }
 
 pub struct Toast {
@@ -737,6 +767,58 @@ impl App {
             Some(p) => p.started && !p.finished,
             None => store::saved_game(&self.prog, k).is_some_and(|s| s.started),
         }
+    }
+
+    /// The choices free play in `k` is set to.
+    pub fn options(&self, k: GameKind) -> Draft {
+        let o = self.k_options();
+        Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k) }.fitted()
+    }
+
+    /// The choices the free-play game waiting in `k` was dealt with, and whether leaving it
+    /// would lose anything.
+    fn waiting_options(&self, k: GameKind) -> Option<(Draft, bool)> {
+        let sv = store::saved_game(&self.prog, k)?;
+        let mut d = Draft { level: sv.game.difficulty(), boards: sv.boards.clamp(1, 3), ..self.options(k) };
+        if let Game::Klondike(st) = &sv.game {
+            (d.draw, d.scoring) = (st.draw_count as u8, st.scoring);
+        }
+        Some((d.fitted(), sv.started || sv.round > 1))
+    }
+
+    /// OK in the difficulty box: the choices are kept for the next Play. A game already under
+    /// way with other choices is only ended once the player agrees (`sure`).
+    pub fn choose_options(&mut self, d: Draft, sure: bool) {
+        let k = d.kind;
+        let d = d.fitted();
+        if d == self.options(k) {
+            return;
+        }
+        if let Some((_, begun)) = self.waiting_options(k).filter(|(w, _)| *w != d) {
+            if begun && !sure {
+                return self.open_modal(Modal::ConfirmOptions(d));
+            }
+            if self.same_slot(k, None) {
+                self.abandon_current();
+                self.play = None;
+            } else {
+                self.abandon_saved(k, None);
+            }
+            self.set_saved(k, None, None);
+        }
+        self.set_options(d);
+        self.persist();
+    }
+
+    pub fn set_options(&mut self, d: Draft) {
+        let s = &mut self.prog.settings;
+        if d.kind == GameKind::Klondike {
+            (s.k_scoring, s.k_draw) = (d.scoring, d.draw);
+        } else {
+            s.boards.insert(d.kind, d.boards);
+        }
+        s.difficulty.insert(d.kind, d.level);
+        self.selected_level.insert(d.kind, d.level);
     }
 
     /// This daily challenge or event stage has been started and not finished.

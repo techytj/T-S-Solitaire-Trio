@@ -284,23 +284,25 @@ impl App {
         let by = r.bottom() - bh;
         let gap = 10.0;
         let waiting = self.waiting();
-        let o = self.k_options();
-        let lvl = self.prog.difficulty(k).label();
-        let how = if waiting {
-            "New game".to_string()
-        } else if k == GameKind::Klondike {
+        // the difficulty Play uses; tapping it changes that, and never starts a game
+        let o = self.options(k);
+        let lvl = o.level.label();
+        let how = if k == GameKind::Klondike {
             if o.scoring == klondike::Scoring::Standard { format!("{lvl} · Draw {}", o.draw) } else { format!("Vegas · Draw {}", o.draw) }
         } else {
             lvl.to_string()
         };
-        let pw = (r.w - gap) * 0.54;
+        // (phones: more room for the longer label)
+        let pw = (r.w - gap) * if r.w < 420.0 { 0.46 } else { 0.54 };
+        // still too long (Grandmaster · Draw 3): the level alone
+        let how = if self.ui.measure(&how, 17.0, Weight::Medium) + 30.0 > r.w - gap - pw - 28.0 { how.split(" · ").next().unwrap_or("").to_string() } else { how };
         if self.ui.button(Rect::new(r.x, by, pw, bh), if waiting { "Continue" } else { "Play" }, Some(Icon::Play), Style::Gold) {
             *act = Some(self.play_act());
         }
         let q = Rect::new(r.x + pw + gap, by, r.w - gap - pw, bh);
         self.ui.rrect(q.x, q.y, q.w, q.h, bh / 2.0, rgba(PANEL, 0.55));
-        if self.ui.button(q, &how, Some(if waiting { Icon::Add } else { Icon::ChevD }), Style::Glass) {
-            *act = Some(Act::Open(Modal::NewGame(k)));
+        if self.ui.button(q, &how, Some(Icon::ChevD), Style::Glass) {
+            *act = Some(Act::Open(Modal::Options(k)));
         }
     }
 

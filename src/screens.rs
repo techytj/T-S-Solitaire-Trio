@@ -650,19 +650,36 @@ impl App {
                     act = Some(Act::PlayNow(*cur, *d));
                 }
             }
-            Modal::NewGame(k) => {
+            Modal::ConfirmOptions(d) => {
+                let d = *d;
+                let (r, close) = self.dialog("Lose this game?", 460.0, 270.0, true);
+                keep &= !close;
+                let msg = format!("Your {} game isn't finished. Switching to {} ends it, and it counts as a loss in your stats.", d.kind.name(), d.label());
+                self.ui.text_wrap(&msg, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
+                let bw = (r.w - 10.0) / 2.0;
+                let by = r.bottom() - 46.0;
+                if self.ui.button(Rect::new(r.x, by, bw, 46.0), "Keep game", None, Style::Glass) {
+                    keep = false;
+                }
+                if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Switch", None, Style::Gold) {
+                    self.choose_options(d, true);
+                    keep = false;
+                }
+            }
+            Modal::NewGame(k) | Modal::Options(k) => {
                 // the rules on top, a tile for every difficulty with the XP its win pays,
-                // and what the picked one means. Choices stay a draft until Play.
+                // and what the picked one means. Choices stay a draft until Play, or OK when
+                // it was opened from the home screen's difficulty button.
+                let pick = matches!(&m, Modal::Options(_));
                 let k = *k;
                 if self.draft.map_or(true, |d| d.kind != k) {
-                    let o = self.k_options();
-                    self.draft = Some(Draft { kind: k, level: self.prog.difficulty(k), scoring: o.scoring, draw: o.draw, boards: self.prog.boards(k) });
+                    self.draft = Some(self.options(k));
                 }
                 let mut dr = self.draft.unwrap();
                 let kl = k == GameKind::Klondike;
                 // short, wide screens: the rules beside the tiles instead of above
                 let low = self.ui.h < 600.0 && self.ui.w >= 640.0;
-                let (r, close) = self.dialog(&format!("New {} game", k.name()), if low { 760.0 } else { 520.0 }, if low { 400.0 } else if kl { 566.0 } else { 516.0 }, true);
+                let (r, close) = self.dialog(&if pick { format!("{} difficulty", k.name()) } else { format!("New {} game", k.name()) }, if low { 760.0 } else { 520.0 }, if low { 400.0 } else if kl { 566.0 } else { 516.0 }, true);
                 keep &= !close;
                 let side = if low { Rect::new(r.x, r.y, r.w * 0.42, r.h) } else { r };
                 let mut y = r.y;
@@ -713,7 +730,9 @@ impl App {
                             let lit = p <= i;
                             self.ui.circle(c.x - 25.0 + p as f32 * 10.0, top + 4.0, if lit { 3.4 } else { 2.4 }, if lit { with_alpha(GILT2, a) } else { Color::new(1.0, 1.0, 1.0, 0.2) });
                         }
-                        self.ui.text_c(d.label(), c.x, top + 16.0, 15.0, Weight::Semi, lc);
+                        // (Grandmaster is a tight fit on small phones)
+                        let size = (15.0 * (q.w - 14.0) / self.ui.measure(d.label(), 15.0, Weight::Semi)).min(15.0);
+                        self.ui.text_c(d.label(), c.x, top + 16.0 + (15.0 - size) / 2.0, size, Weight::Semi, lc);
                         self.ui.text_c(&pay, c.x, top + 39.0, 12.5, Weight::Medium, with_alpha(if on { TEXT } else { MUTED }, a));
                     }
                     // tapping a tile picks it; Play starts the game
@@ -728,7 +747,18 @@ impl App {
                     detail += &format!(". Clear all {} boards to earn the XP.", dr.boards);
                 }
                 self.ui.text_wrap(&detail, side.x, if low { y } else { ty + 10.0 }, side.w, 13.0, 19.0, Weight::Regular, MUTED);
-                if self.ui.button(Rect::new(side.x, r.bottom() - 50.0, side.w, 50.0), "Play", Some(Icon::Play), Style::Gold) {
+                self.draft = Some(dr);
+                let by = r.bottom() - 50.0;
+                if pick {
+                    let bw = (side.w - 10.0) / 2.0;
+                    if self.ui.button(Rect::new(side.x, by, bw, 50.0), "Cancel", None, Style::Glass) {
+                        keep = false;
+                    }
+                    if self.ui.button(Rect::new(side.x + bw + 10.0, by, bw, 50.0), "OK", None, Style::Gold) {
+                        keep = false;
+                        self.choose_options(dr, false);
+                    }
+                } else if self.ui.button(Rect::new(side.x, by, side.w, 50.0), "Play", Some(Icon::Play), Style::Gold) {
                     let s = &mut self.prog.settings;
                     if kl {
                         s.k_scoring = dr.scoring;
@@ -738,7 +768,6 @@ impl App {
                     }
                     act = Some(Act::Play(k, shown));
                 }
-                self.draft = Some(dr);
             }
             Modal::Players { erase } => {
                 let mut e = *erase;

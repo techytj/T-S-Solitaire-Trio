@@ -789,7 +789,7 @@ impl App {
                         let kind = match scene.as_str() {
                             "pyramid" | "pair" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
                             "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
-                            "klondike" | "grand-day" | "grand-event" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
+                            "klondike" | "choices" | "grand-day" | "grand-event" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
                                 // Compact, stock on the right, Vegas, Draw 3 (solver switched on after the deal)
@@ -807,6 +807,15 @@ impl App {
                             match scene.as_str() {
                                 "today" => self.scroll = 1.0e6,
                                 "intro" => self.intro = Some(crate::intro::Intro::new(now, true)),
+                                "options" => self.open_modal(Modal::Options(GameKind::Klondike)),
+                                "options-pyramid" => self.open_modal(Modal::Options(GameKind::Pyramid)),
+                                "options-sure" | "options-long" => {
+                                    let d = Draft { level: Difficulty::Grandmaster, draw: 3, scoring: if scene == "options-sure" { klondike::Scoring::Cumulative } else { klondike::Scoring::Standard }, ..self.options(GameKind::Klondike) };
+                                    self.set_options(d);
+                                    if scene == "options-sure" {
+                                        self.open_modal(Modal::ConfirmOptions(d));
+                                    }
+                                }
                                 "settings" => self.open_modal(Modal::Settings { tab: 0, confirm_reset: false }),
                                 // help-<game 0-2>-<page 0-3>
                                 x if x.starts_with("help-") => {
@@ -1096,6 +1105,41 @@ impl App {
                                         }
                                     }
                                     self.hint();
+                                }
+                                // OK in the difficulty box: nothing starts, and a game under way is only
+                                // ended once the player agrees
+                                "choices" => {
+                                    let (k, y) = (GameKind::Klondike, GameKind::Pyramid);
+                                    let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                    self.do_move(m, true, true);
+                                    self.go_home();
+                                    self.prog.stats.entry(k).or_default().streak = 3;
+                                    let was = self.options(k);
+                                    self.choose_options(was, false);
+                                    assert!(self.modal.is_none() && self.prog.saved_games.contains_key(&k), "the same choices change nothing");
+                                    let hard = Draft { level: Difficulty::Hard, draw: 3, ..was };
+                                    self.choose_options(hard, false);
+                                    assert!(matches!(self.modal, Some(Modal::ConfirmOptions(_))) && self.options(k) == was && self.prog.saved_games.contains_key(&k), "asks first, and nothing has changed yet");
+                                    self.close_modal();
+                                    // set to something else in Settings meanwhile: back to what the game has is no loss
+                                    self.prog.settings.k_draw = 3;
+                                    self.choose_options(was, false);
+                                    assert!(self.modal.is_none() && self.options(k) == was && self.prog.saved_games.contains_key(&k), "the game's own choices keep it");
+                                    self.choose_options(hard, true);
+                                    assert!(self.home && self.play.is_none() && self.pending.is_none(), "nothing starts by itself");
+                                    assert!(self.options(k) == hard && !self.prog.saved_games.contains_key(&k) && self.prog.stats(k).streak == 0, "switched: a loss");
+                                    self.persist();
+                                    assert!(!self.prog.saved_games.contains_key(&k), "it stays gone");
+                                    // no game under way: no question
+                                    let two = Draft { kind: y, level: Difficulty::Medium, boards: 2, ..self.options(y) };
+                                    self.choose_options(two, false);
+                                    assert!(self.modal.is_none() && self.options(y) == two, "kept for the next Play");
+                                    // Play then uses them
+                                    self.new_game(k, self.prog.difficulty(k), None);
+                                    let p = self.pending.take().unwrap();
+                                    let (g, _) = p.rx.recv().unwrap();
+                                    assert!(g.difficulty() == Difficulty::Hard && matches!(&g, Game::Klondike(s) if s.draw_count == 3), "Play uses the choices");
+                                    println!("choices check passed");
                                 }
                                 "newgame" => self.open_modal(Modal::NewGame(GameKind::Klondike)),
                                 "newgame-modes" => {

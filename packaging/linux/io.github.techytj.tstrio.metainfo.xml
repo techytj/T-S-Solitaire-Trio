@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.7.1" date="2026-12-30">
+      <description><p>The difficulty button on the home screen now only changes the difficulty, with OK and Cancel, and warns you before it ends a game in progress.</p></description>
+    </release>
     <release version="2.7.0" date="2026-12-30">
       <description><p>A big celebration for finishing all three daily challenges or the daily event. Every challenge now keeps its own game in progress, and the web version shows the right cards and can get lost progress back.</p></description>
     </release>

@@ -129,6 +129,9 @@ table's top-right corner, shrunk to stay clear of the pyramid; the selected card
   Talented, Skilled, Seasoned, Expert, Veteran, Pro, Card Shark, Genius, Master, Superstar, Ace, Champion,
   Legend; from level 100 "<Game> Grandmaster 1-9", then Bronze/Silver/Gold/Diamond Grandmaster at 200/300/400/500
   (`level_title`, `game_level_title`).
+- Home screen difficulty button (`Modal::Options`): the same choices as the New game box with OK and Cancel. OK only
+  stores them for the next Play; if a started game has other choices it asks first (`Modal::ConfirmOptions`,
+  `App::choose_options`, checked by `--shot choices`).
 - New game chooser (APK style, `screens.rs Modal::NewGame`): Klondike Draw 1 / Draw 3 toggle, Pyramid and
   TriPeaks 1 / 2 / 3 boards toggle, then 7 choices with their XP: Easy, Medium, Hard, Expert, Master,
   Grandmaster, Random. Draw 3 has no Easy (starts at Medium, `klondike::fit_level`). Expert / Master /
