@@ -833,7 +833,6 @@ impl App {
                                     self.lobby_sel = if scene == "home2" { 1 } else { 2 };
                                     self.lobby_pos = self.lobby_sel as f32;
                                 }
-                                "more" => self.open_modal(Modal::Menu { in_game: true }),
                                 "players" | "naming" => {
                                     self.prog.name = "Alex".into();
                                     self.others[1] = Some(tstrio_core::progress::Progress { name: "Sam".into(), game_xp: [(GameKind::Klondike, 9000), (GameKind::Tripeaks, 2500)].into_iter().collect(), ..Default::default() });
@@ -1079,6 +1078,7 @@ impl App {
                                     self.open_modal(Modal::NewGame(GameKind::Pyramid))
                                 }
                                 "klondike-options" => self.prog.settings.k_solver = true,
+                                "more" => self.open_modal(Modal::Menu { in_game: true }),
                                 "stuck" => self.open_modal(Modal::Stuck),
                                 // blunder into a dead end, then let the Solver ask to go back
                                 "daily-stuck" => self.open_modal(Modal::Stuck),

@@ -453,11 +453,20 @@ impl App {
             self.ring(c, 17.0, 3.0, if ok { 1.0 } else { 0.0 }, rgba(ACCENT[gi], 1.0));
             let icon = if ok { Icon::Check } else { [Icon::Suit(0), Icon::Pyramid, Icon::Peaks][gi] };
             self.ui.icon(icon, c.x - 9.0, c.y - 9.0, 18.0, rgba(ACCENT[gi], 1.0));
-            let title = self.fit(&o.title(), w - 122.0, 14.5);
-            self.ui.text(&title, x + 48.0, c.y - 19.0, 14.5, Weight::Semi, if ok { MUTED } else { TEXT });
-            let what = self.fit(o.text, w - 122.0, 12.5);
-            self.ui.text(&what, x + 48.0, c.y + 2.0, 12.5, Weight::Regular, MUTED);
             let tag = if ok { "Done".to_string() } else { format!("+{} XP", fmt_num(o.xp as i64)) };
+            let room = w - 48.0 - 10.0 - self.ui.measure(&tag, 13.0, Weight::Semi);
+            let mut title = o.title();
+            if self.ui.measure(&title, 14.5, Weight::Semi) > room {
+                title = title.replacen(" Challenge", "", 1);
+            }
+            let title = self.fit_in(&title, room, 14.5, Weight::Semi);
+            // a long goal takes a second line where the row has the height
+            let what = self.fit_lines(o.text, room, 12.5, Weight::Regular, if rh >= 64.0 { 2 } else { 1 });
+            let up = (what.len() - 1) as f32 * 8.0;
+            self.ui.text(&title, x + 48.0, c.y - 19.0 - up, 14.5, Weight::Semi, if ok { MUTED } else { TEXT });
+            for (i, l) in what.iter().enumerate() {
+                self.ui.text(l, x + 48.0, c.y + 2.0 - up + i as f32 * 16.0, 12.5, Weight::Regular, MUTED);
+            }
             self.ui.text_r(&tag, x + w, c.y - 8.0, 13.0, Weight::Semi, GILT2);
             if hov && self.ui.click(q) {
                 *act = Some(Act::Obj(o.clone()));

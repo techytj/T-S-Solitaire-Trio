@@ -215,6 +215,7 @@ impl App {
         let parts: Vec<&str> = sub.split(" · ").collect();
         let at = parts.len().min(2);
         let level = format!("Level {} · {} XP", glv.level, fmt_num(xp as i64));
+        let has_goal = goal.is_some();
         let (l1, l2) = match goal {
             Some(g) => g,
             None if parts.len() > at => (parts[..at].join(" · "), parts[at..].join(" · ")),
@@ -254,14 +255,26 @@ impl App {
                 Some((a, b)) if rail == 0.0 && self.ui.measure(&l1, s1, Weight::Semi) > room => (a.to_string(), b.to_string()),
                 _ => (l1, l2),
             };
-            let (l1, l2) = (self.fit(&l1, room, s1), self.fit(&l2, room, s2));
-            let tw = self.ui.measure(&l1, s1, Weight::Semi).max(self.ui.measure(&l2, s2, Weight::Medium));
+            // a long goal takes both lines (the challenge's name is on the screen it came from)
+            let long = has_goal && self.ui.measure(&l1, s1, Weight::Semi) > room;
+            // (in the largest size that shows all of it)
+            let ls = [12.5, 11.5, 10.5].into_iter().find(|&s| self.ui.wrap(&l1, room, s, Weight::Semi).len() <= 2).unwrap_or(10.5);
+            let (s1, s2, w2, c2) = if long { (ls, ls, Weight::Semi, TEXT) } else { (s1, s2, Weight::Medium, MUTED) };
+            // the XP goes first where the level line is too long
+            let l2 = if l2 == level && self.ui.measure(&l2, s2, w2) > room { format!("Level {}", glv.level) } else { l2 };
+            let (l1, l2) = if long {
+                let mut two = self.fit_lines(&l1, room, s1, Weight::Semi, 2).into_iter();
+                (two.next().unwrap_or_default(), two.next().unwrap_or(l2))
+            } else {
+                (self.fit_in(&l1, room, s1, Weight::Semi), self.fit_in(&l2, room, s2, w2))
+            };
+            let tw = self.ui.measure(&l1, s1, Weight::Semi).max(self.ui.measure(&l2, s2, w2));
             let chip = Rect::new(br.right() + 8.0, m, tw + 2.0 * r + 36.0, bh);
             self.panel(chip, false);
             self.level_orb(chip.x + 12.0 + r, m + bh / 2.0, r, &glv, rgba(la, 1.0), rgba(lb, 1.0));
             let tx = chip.x + 2.0 * r + 22.0;
             self.ui.text(&l1, tx, m + bh / 2.0 - s1 * 1.22, s1, Weight::Semi, TEXT);
-            self.ui.text(&l2, tx, m + bh / 2.0 + 3.0, s2, Weight::Medium, MUTED);
+            self.ui.text(&l2, tx, m + bh / 2.0 + 3.0, s2, w2, c2);
         }
         self.hud_seen.clear();
         for (label, val) in [("SCORE", &score), ("TIME", &time), ("MOVES", &moves)] {
@@ -353,14 +366,29 @@ impl App {
 
     /// Shortens text with an ellipsis to fit a width.
     pub(crate) fn fit(&self, s: &str, maxw: f32, size: f32) -> String {
-        if self.ui.measure(s, size, Weight::Regular) <= maxw {
+        self.fit_in(s, maxw, size, Weight::Regular)
+    }
+
+    /// The same, measured in the weight it will be drawn in.
+    pub(crate) fn fit_in(&self, s: &str, maxw: f32, size: f32, wt: Weight) -> String {
+        if self.ui.measure(s, size, wt) <= maxw {
             return s.to_string();
         }
         let mut t: String = s.to_string();
-        while !t.is_empty() && self.ui.measure(&format!("{t}…"), size, Weight::Regular) > maxw {
+        while !t.is_empty() && self.ui.measure(&format!("{t}…"), size, wt) > maxw {
             t.pop();
         }
         format!("{}…", t.trim_end())
+    }
+
+    /// Wraps text over at most `n` lines, so a long goal is read in full.
+    pub(crate) fn fit_lines(&self, s: &str, maxw: f32, size: f32, wt: Weight, n: usize) -> Vec<String> {
+        let mut lines = self.ui.wrap(s, maxw, size, wt);
+        if lines.len() > n.max(1) {
+            let rest = lines.split_off(n.max(1) - 1).join(" ");
+            lines.push(rest);
+        }
+        lines.iter().map(|l| self.fit_in(l, maxw, size, wt)).collect()
     }
 
     // ---------- home ----------
@@ -1216,7 +1244,7 @@ impl App {
         let dim = first.days_in_month();
         let weeks_n = (start + dim as usize).div_ceil(7) as f32;
         // leave room below the grid for the badge line and the day's three challenges
-        let room = r.bottom() - y - if two { 0.0 } else { 12.0 + 28.0 + 26.0 + season::CHALLENGES_PER_DAY as f32 * 44.0 };
+        let room = r.bottom() - y - if two { 0.0 } else { 12.0 + 28.0 + 26.0 + season::CHALLENGES_PER_DAY as f32 * if r.w < 420.0 { 58.0 } else { 44.0 } };
         let ch = (room / weeks_n - 6.0).min(cell * 0.8).clamp(24.0, 48.0);
         let tight = ch < 36.0;
         for day in 1..=dim {
@@ -1292,15 +1320,15 @@ impl App {
         let label = format!("{} {} {}", weekday_name(sel.weekday()), sel.month_name(), sel.d);
         self.ui.text(&label, r.x, y, 15.0, Weight::Semi, GILT2);
         y += 26.0;
-        let rh = ((r.bottom() - y) / season::CHALLENGES_PER_DAY as f32).clamp(44.0, 58.0);
+        let fair = (r.bottom() - y) / season::CHALLENGES_PER_DAY as f32;
+        let rh = fair.clamp(44.0, 58.0);
         // challenges are fitted to the player's level in each game (season::challenge_tier)
         let lv = self.prog.day_levels(&sel.key());
         for o in self.prog.challenges(&sel.key()) {
             let season::ObjKind::Challenge(t) = o.kind else { continue };
             let done = self.prog.challenge_done(&o.date, o.slot());
             let tc = rgba(t.color(), 1.0);
-            self.ui.rrect(r.x, y, r.w, rh - 6.0, 12.0, Color::new(1.0, 1.0, 1.0, 0.05));
-            self.ui.circle(r.x + 18.0, y + (rh - 6.0) / 2.0, 6.0, if done { GILT2 } else { tc });
+            let room = r.w - 34.0 - 100.0;
             // the APK challenge type up front: "Medium Score Challenge · Klondike"
             let mut head = format!("{} · {}", o.title(), o.game.name());
             let mut goal = o.text.to_string();
@@ -1310,16 +1338,30 @@ impl App {
                 head = head.replacen(" Challenge", "", 1);
             }
             if o.difficulty != Difficulty::Easy {
-                if narrow {
+                let long = format!("{head} · {} deal", o.difficulty.label());
+                if narrow || self.ui.measure(&long, 13.5, Weight::Semi) > room {
                     goal += &format!(" · {}", o.difficulty.label());
                 } else {
-                    head += &format!(" · {} deal", o.difficulty.label());
+                    head = long;
                 }
             }
-            let head = self.fit(&head, r.w - 34.0 - 96.0, 13.5);
+            // (still too long: the game and tier, as the goal says the rest)
+            if self.ui.measure(&head, 13.5, Weight::Semi) > room {
+                head = format!("{} · {}", o.game.name(), t.label());
+            }
+            let head = self.fit_in(&head, room, 13.5, Weight::Semi);
+            // a goal too long for one line takes a second where the screen has the height
+            let full = format!("{goal} · Lv\u{a0}{}", lv[o.slot() as usize]);
+            let goal = self.fit_lines(&full, room, 11.5, Weight::Regular, if fair >= 57.0 { 2 } else { 1 });
+            // (with no height for that, the goal matters more than the level)
+            let goal = if goal.iter().any(|l| l.ends_with('…')) { self.fit_lines(o.text, room, 11.5, Weight::Regular, goal.len()) } else { goal };
+            let rh = if goal.len() > 1 { fair.min(64.0) } else { rh };
+            self.ui.rrect(r.x, y, r.w, rh - 6.0, 12.0, Color::new(1.0, 1.0, 1.0, 0.05));
+            self.ui.circle(r.x + 18.0, y + (rh - 6.0) / 2.0, 6.0, if done { GILT2 } else { tc });
             self.ui.text(&head, r.x + 34.0, y + 5.0, 13.5, Weight::Semi, TEXT);
-            let goal = self.fit(&format!("{goal} · Lv {}", lv[o.slot() as usize]), r.w - 34.0 - 100.0, 11.5);
-            self.ui.text(&goal, r.x + 34.0, y + 24.0, 11.5, Weight::Regular, MUTED);
+            for (i, l) in goal.iter().enumerate() {
+                self.ui.text(l, r.x + 34.0, y + 24.0 + i as f32 * 15.0, 11.5, Weight::Regular, MUTED);
+            }
             let br = Rect::new(r.x + r.w - 88.0, y + (rh - 6.0 - 30.0) / 2.0, 80.0, 30.0);
             if done {
                 self.ui.text_r("Done", r.x + r.w - 14.0, y + (rh - 6.0) / 2.0 - 8.0, 13.0, Weight::Medium, GILT2);
