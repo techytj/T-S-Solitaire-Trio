@@ -655,12 +655,8 @@ impl App {
             hints: p.hints,
             feats: p.feats.clone(),
         });
-        // each game keeps its own game in progress, and so do the daily goals
-        if is_obj {
-            store::set_saved_obj(&mut self.prog, saved.as_ref());
-        } else {
-            store::set_saved(&mut self.prog, kind, saved.as_ref());
-        }
+        // each game keeps its own game in progress, and its own daily goal
+        self.set_saved(kind, is_obj, saved.as_ref());
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
         }
@@ -708,11 +704,13 @@ impl App {
                 Event::Stuck => {
                     // (with the Solver on, it asks about going back itself)
                     let asks = self.solver_on() && self.play.as_ref().is_some_and(|p| !p.guide.quiet);
-                    if self.modal.is_none() && !asks && self.play.as_ref().is_some_and(|p| !p.finished && p.game.is_stuck()) {
+                    if self.modal.is_none() && !self.home && !asks && self.play.as_ref().is_some_and(|p| !p.finished && p.game.is_stuck()) {
                         self.sfx(Sfx::Lose);
                         self.open_modal(Modal::Stuck);
                     }
                 }
+                // (already back on the home screen: nothing pops up over it)
+                Event::Win(_) if self.home => {}
                 Event::Win(w) => self.open_modal(Modal::Win(w)),
                 Event::Sound(s) => self.sfx(s),
                 Event::AutoStep => self.auto_step(),
@@ -735,12 +733,12 @@ impl App {
         }
     }
 
-    /// The kind of a different daily challenge or event stage in progress, if any.
-    pub fn other_obj_in_progress(&self, o: &Objective) -> Option<GameKind> {
+    /// A different daily challenge or event stage in the same game as `o` is in progress.
+    pub fn other_goal_in_progress(&self, o: &Objective) -> bool {
         let id = o.id();
-        match self.play.as_ref().filter(|p| p.obj.is_some()) {
-            Some(p) => (p.started && !p.finished && p.obj.as_ref().is_some_and(|q| q.id() != id)).then(|| p.kind()),
-            None => store::saved_obj(&self.prog).filter(|s| s.started && s.daily.as_deref() != Some(id.as_str())).map(|s| s.game.kind()),
+        match self.play.as_ref().filter(|p| p.obj.is_some() && p.kind() == o.game) {
+            Some(p) => p.started && !p.finished && p.obj.as_ref().is_some_and(|q| q.id() != id),
+            None => store::saved_goal(&self.prog, o.game).is_some_and(|s| s.started && s.daily.as_deref() != Some(id.as_str())),
         }
     }
 
@@ -755,9 +753,10 @@ impl App {
         }
     }
 
-    /// The same for a free-play game of `k` that is saved, not on screen.
-    fn abandon_saved(&mut self, k: GameKind) {
-        let Some(sv) = store::saved_game(&self.prog, k) else { return };
+    /// The same for a game of `k` (free play, or a daily goal) that is saved, not on screen.
+    fn abandon_saved(&mut self, k: GameKind, goal: bool) {
+        let saved = if goal { store::saved_goal(&self.prog, k) } else { store::saved_game(&self.prog, k) };
+        let Some(sv) = saved else { return };
         if sv.started {
             self.prog.record_result(k, false, sv.elapsed.round() as u32, sv.game.score());
             if let Game::Klondike(st) = &sv.game {
@@ -766,13 +765,21 @@ impl App {
                 }
             }
         }
-        store::set_saved(&mut self.prog, k, None);
+        self.set_saved(k, goal, None);
     }
 
-    /// The game on screen is kept in the same place as this one would be: the daily goals
-    /// share one, and each game has its own for free play.
+    fn set_saved(&mut self, k: GameKind, goal: bool, sv: Option<&Saved>) {
+        if goal {
+            store::set_saved_goal(&mut self.prog, k, sv);
+        } else {
+            store::set_saved(&mut self.prog, k, sv);
+        }
+    }
+
+    /// The game on screen is kept in the same place as this one would be: each game
+    /// has one for free play and one for its daily goals.
     fn same_slot(&self, k: GameKind, goal: bool) -> bool {
-        self.play.as_ref().is_some_and(|p| p.obj.is_some() == goal && (goal || p.kind() == k))
+        self.play.as_ref().is_some_and(|p| p.obj.is_some() == goal && p.kind() == k)
     }
 
     /// Cumulative Vegas: carry this Klondike game's money into the bank.
@@ -811,14 +818,12 @@ impl App {
         } else {
             self.prog.boards(kind)
         };
-        // the three games and the daily goals are kept apart: switching between them
+        // the three games, and the daily goals of each, are kept apart: switching between them
         // saves the one on screen instead of ending it
         if self.same_slot(kind, obj.is_some()) {
             self.abandon_current();
         } else {
-            if obj.is_none() {
-                self.abandon_saved(kind);
-            }
+            self.abandon_saved(kind, obj.is_some());
             if let Some(p) = &mut self.play {
                 p.pause(self.now);
             }
@@ -842,10 +847,10 @@ impl App {
         // for the rest of the day even if a level-up happens mid-day
         self.prog.lock_day(&o.date);
         // the same goal already under way: carry on with it
-        if store::saved_obj(&self.prog).is_some_and(|s| s.daily.as_deref() == Some(o.id().as_str()))
+        if store::saved_goal(&self.prog, o.game).is_some_and(|s| s.daily.as_deref() == Some(o.id().as_str()))
             || self.play.as_ref().is_some_and(|p| !p.finished && p.obj.as_ref().is_some_and(|q| q.id() == o.id()))
         {
-            if let Some(sv) = store::saved_obj(&self.prog) {
+            if let Some(sv) = store::saved_goal(&self.prog, o.game) {
                 self.resume_from(sv);
                 return;
             }
@@ -864,31 +869,32 @@ impl App {
         self.deal(k, d, obj, round, carry, used);
     }
 
-    /// What starting over is called: a daily goal is tried again.
-    pub fn restart_word(&self) -> &'static str {
-        if self.play.as_ref().is_some_and(|p| p.obj.is_some()) { "Retry" } else { "Restart" }
-    }
-
     /// Starts the same deal again from the beginning. A daily goal starts over whole:
     /// one that takes several boards goes back to its first.
+    /// Never a loss: it is the same game, played again.
     pub fn restart(&mut self) {
         let Some(p) = &self.play else { return };
         if let (Some(o), 2..) = (&p.obj, p.round) {
             let o = o.clone();
+            // the board given up was already counted as played: its new first board will be instead
+            if p.started && !p.finished {
+                self.prog.forget_start(o.game);
+                self.play.as_mut().unwrap().started = false;
+            }
             self.new_game(o.game, o.difficulty, Some(o));
             return;
         }
-        if p.history.is_empty() && !p.finished {
-            self.toast(Icon::Recycle, "Already at the start", &format!("Make a move first, then {} takes you back here.", self.restart_word()), false, true);
+        if p.history.is_empty() && !p.gap && !p.finished {
+            self.toast(Icon::Recycle, "Already at the start", "Make a move first, then Restart takes you back here.", false, true);
             return;
         }
-        self.abandon_current();
-        let p = self.play.as_ref().unwrap();
+        // still the same game: no loss, and it isn't counted as played a second time
+        let under_way = p.started && !p.finished;
         let (g, obj, round, carry, used, boards) = (p.initial.clone(), p.obj.clone(), p.round, p.carry, p.solver_used, p.boards);
         self.set_game(g, obj, 0.0, false, true, vec![], None, round, carry);
         // starting over does not wipe out having seen the solution
         let p = self.play.as_mut().unwrap();
-        (p.solver_used, p.boards) = (used, boards);
+        (p.solver_used, p.boards, p.started) = (used, boards, under_way);
         let title = if p.obj.is_some() { "Challenge restarted" } else { "Deal restarted" };
         self.persist();
         self.toast(Icon::Recycle, title, "Same cards, fresh start.", false, true);
@@ -933,6 +939,8 @@ impl App {
                 if p.started {
                     p.start_timer(now);
                 }
+                // (it may have run out of moves just before the player left)
+                self.later(0.5, Event::Stuck);
                 return;
             }
         }
@@ -942,7 +950,7 @@ impl App {
             let first = sv.initial.as_ref().unwrap_or(&sv.game);
             let (fresh, _) = Game::new_for_goal(o.game, o.seed, o.difficulty, &o.target);
             if fresh.seed() != first.seed() || fresh.difficulty() != first.difficulty() {
-                store::set_saved_obj(&mut self.prog, None);
+                store::set_saved_goal(&mut self.prog, sv.game.kind(), None);
                 self.start_objective(o);
                 self.toast(Icon::Recycle, "Fresh deal", "Every daily deal is now proven to reach its goal.", false, true);
                 return;
@@ -998,6 +1006,7 @@ impl App {
         let now = self.now;
         if let Some(p) = &mut self.play {
             p.pause(now);
+            p.auto = false; // Auto-complete waits at the table
         }
         self.persist();
         self.home = true;
@@ -1394,6 +1403,9 @@ impl App {
     fn auto_step(&mut self) {
         let Some(p) = &self.play else { return };
         let Game::Klondike(st) = &p.game else { return };
+        if !p.auto {
+            return; // (stopped by leaving the table)
+        }
         if p.finished {
             self.play.as_mut().unwrap().auto = false;
             return;
@@ -1578,11 +1590,7 @@ impl App {
         let unlocked = self.unlock(solved, secs, total, true);
         let game_level_after = self.prog.game_level(kind).level;
         let game_level_up = (game_level_after > game_level_before).then_some(game_level_after);
-        if has_obj {
-            store::set_saved_obj(&mut self.prog, None);
-        } else {
-            store::set_saved(&mut self.prog, kind, None);
-        }
+        self.set_saved(kind, has_obj, None);
         if self.script.is_none() {
             store::save(self.slot, &self.prog);
         }
@@ -1718,18 +1726,6 @@ impl App {
         p.guide.undone(p.history.len(), mv);
         // step the rising tone back with the move
         p.sound_run = p.sound_run.saturating_sub(1);
-        self.back_in_time(Sfx::Undo);
-        self.persist();
-    }
-
-    /// Takes back every move at once, in any mode.
-    pub fn undo_all(&mut self) {
-        let Some(p) = self.play.as_mut() else { return };
-        if !p.can_undo_all() {
-            self.sfx(Sfx::Invalid);
-            return;
-        }
-        p.undo_all();
         self.back_in_time(Sfx::Undo);
         self.persist();
     }

@@ -66,7 +66,7 @@ reduce motion).
   `examples/winnable_bench.rs` (1,260 deals, all proven; slowest 0.44 s, Klondike Hard Draw 1).
 - **No more moves:** after each move a search (3,000 positions) checks whether any sequence of plays,
   stock passes included, can still turn a card face up or reach a foundation. If not, the
-  "No more moves" box offers Undo, Undo all, Restart, Home and New game (once per position; Undo re-arms it).
+  "No more moves" box offers Undo, Restart, Home and New game (in daily challenges and events: Undo, Restart and Home) (once per position; Undo re-arms it).
 
 ## Pyramid (`pyramid.rs`)
 
@@ -104,7 +104,7 @@ Win bonus (`app.rs:957`): `max(180 − seconds, 0) × 5`. "Next board" carries t
 
 Tap/click a card = best move (Klondike foundation first; Pyramid select then pair).
 Drag (starts after 6 px) for Klondike. Click stock or Space/Enter = draw.
-Ctrl/Cmd+Z undo, with Shift undo all, H hint, N new-game dialog, F11 full screen, Esc close / home.
+Ctrl/Cmd+Z undo, with Shift restart, H hint, N new-game dialog, F11 full screen, Esc close / home.
 Undo: up to 400 steps (`app.rs:705`), restores score too, but marks the game "used undo"
 (breaks No-Undo goals). Hint: Klondike shows the top-ranked candidate move, or the stock (`klondike.rs:342-350`);
 Pyramid and TriPeaks ask the solver (6,000 / 8,000 nodes) and fall back to any legal move.
@@ -115,7 +115,7 @@ The highlight pulses for 1.7 s.
 Top bar 64 px (56 px under 640 px wide): Back square (to home), XP pill with the game's level ball and
 that game's total XP, "Score: N" on the right. Second line (44 / 34 px): level and rules on the left,
 moves and time on the right. Bottom toolbar 74 px (64 px on phones), up to 720 px wide: New (picks a
-level; in daily challenges and events it is Retry instead, which starts the challenge over from its first board, `restart`), Solver (switches Solver hints on/off), Hint, Undo all (`undo_all`: back to the deal, clock keeps going, counts as Undo), Undo, More (menu: Restart,
+level; in daily challenges and events it is Restart instead, which starts the challenge over from its first board, `restart`), Solver (switches Solver hints on/off), Hint, Restart (the same deal again, clock from zero, `restart`; free play only), Undo, More (menu: Restart,
 Home, Daily challenges, Victories, Statistics, Settings, Sound, Full screen). Disabled buttons are dimmed.
 Pyramid and TriPeaks draw a darker band behind the stock row. Pyramid shows a pairs chart (K, Q A, J 2, 10 3, 9 4, 8 5, 7 6) in the
 table's top-right corner, shrunk to stay clear of the pyramid; the selected card's row lights up (`table.rs` `pairs_chart`).

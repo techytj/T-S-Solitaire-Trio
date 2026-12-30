@@ -18,6 +18,9 @@
   <url type="homepage">https://github.com/techytj/T-S-Solitaire-Trio</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="2.6.5" date="2026-12-30">
+      <description><p>Each game keeps its own daily challenge or event in progress. Restart replaces Undo all and Retry, and never counts as a loss.</p></description>
+    </release>
     <release version="2.6.4" date="2026-12-29">
       <description><p>In Pyramid, both cards of a matched pair now leave together, with a gentle start and never faster than other moves.</p></description>
     </release>

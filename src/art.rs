@@ -219,7 +219,6 @@ pub enum Icon {
     Grid,
     Gear,
     Undo,
-    UndoAll,
     /// a question mark (how to play)
     Help,
     /// two cards, one behind the other
@@ -272,7 +271,6 @@ pub fn icon_svg(i: Icon, color: &str) -> String {
         Icon::Undo => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#,
         Icon::Cards => r#"<rect x="9" y="6.5" width="11.5" height="15" rx="2.2"/><path d="M5.6 17.6 3.3 6.2a2.2 2.2 0 0 1 1.7-2.6l7.7-1.5a2.2 2.2 0 0 1 2.3 1"/>"#,
         Icon::Help => r#"<circle cx="12" cy="12" r="9.2"/><path d="M9.3 9.4a2.8 2.8 0 1 1 4.3 2.4c-1 .65-1.6 1.2-1.6 2.3"/><path d="M12 17.1v.01"/>"#,
-        Icon::UndoAll => r#"<path d="M7 14 2 9l5-5"/><path d="M12.5 14l-5-5 5-5"/><path d="M7.5 9H16a5.5 5.5 0 0 1 0 11h-4"/>"#,
         Icon::Hint => r#"<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z"/>"#,
         Icon::Plus => r#"<rect x="4" y="3" width="11" height="15" rx="2"/><path d="M9 21h9a2 2 0 0 0 2-2V8"/><path d="M9.5 8v5M7 10.5h5"/>"#,
         Icon::Calendar => r#"<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>"#,

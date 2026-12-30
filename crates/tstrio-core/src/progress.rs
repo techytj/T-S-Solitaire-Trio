@@ -152,7 +152,11 @@ pub struct Progress {
     pub saved_games: BTreeMap<GameKind, serde_json::Value>,
     /// JSON of the daily challenge or event stage in progress, kept apart from
     /// the free-play game so neither one ends the other.
+    /// (versions up to 2.6.4 had this one place for all three games; moved on loading)
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_obj: Option<serde_json::Value>,
+    /// JSON of the daily challenge or event stage in progress in each game.
+    pub saved_goals: BTreeMap<GameKind, serde_json::Value>,
     /// Player experience points (the level is worked out from this).
     pub xp: u64,
     /// Experience earned in each game (each game has its own level).
@@ -211,6 +215,11 @@ impl Progress {
     }
     pub fn record_start(&mut self, g: GameKind) {
         self.stats_mut(g).played += 1;
+    }
+    /// Takes back `record_start`, for a board that is started over.
+    pub fn forget_start(&mut self, g: GameKind) {
+        let s = self.stats_mut(g);
+        s.played = s.played.saturating_sub(1);
     }
     pub fn record_result(&mut self, g: GameKind, won: bool, seconds: u32, score: i32) {
         let s = self.stats_mut(g);

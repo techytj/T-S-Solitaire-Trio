@@ -610,7 +610,6 @@ impl App {
         let sound = self.prog.settings.sound;
         let mut v: Vec<(Icon, String, Option<usize>, Act)> = vec![];
         if in_game {
-            v.push((Icon::Recycle, self.restart_word().into(), None, Act::Restart));
             if let Some(kind) = self.play.as_ref().map(|p| p.kind()) {
                 v.push((Icon::Help, "How to play".into(), None, Act::Open(Modal::Help { kind, page: 0, pos: 0.0, first: false })));
             }

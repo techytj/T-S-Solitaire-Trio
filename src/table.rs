@@ -122,7 +122,9 @@ impl App {
         }
         if ctrl && is_key_pressed(KeyCode::Z) {
             if is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift) {
-                self.undo_all();
+                if self.play.as_ref().is_some_and(|p| p.can_restart()) {
+                    self.restart();
+                }
             } else {
                 self.undo();
             }
@@ -850,11 +852,11 @@ impl App {
                                     self.prog.stats.entry(GameKind::Klondike).or_default().won = 7;
                                     self.open_modal(Modal::Achievements { tab: 0 })
                                 }
-                                "daily" => {
+                                "daily" | "daily-stuck" => {
                                     let o = self.prog.challenges(&self.today.key())[0].clone();
                                     self.start_objective(o);
                                 }
-                                // a challenge that takes two boards, for the Retry check below
+                                // a challenge that takes two boards, for the Restart check below
                                 "retry" => {
                                     let o = (1..=28).flat_map(|d| self.prog.challenges(&format!("2026-12-{d:02}"))).find(|o| o.target.boards == Some(2));
                                     self.start_objective(o.expect("a two-board challenge this month"));
@@ -951,22 +953,63 @@ impl App {
                                     deal(self, Act::PlayNow(k, Difficulty::Easy));
                                     assert!(self.prog.stats(k).streak == 0 && self.prog.stats(y).streak == 3, "a loss in Klondike only");
                                     assert!(self.prog.saved_games.contains_key(&y), "Pyramid is still waiting");
+                                    // Restart is not a loss, but leaving the restarted game for a new one still is
+                                    self.prog.stats.entry(k).or_default().streak = 3;
+                                    let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                    self.do_move(m, true, true);
+                                    let played = self.prog.stats(k).played;
+                                    self.apply(Act::Restart);
+                                    assert!(self.play.as_ref().unwrap().history.is_empty() && self.prog.stats(k).streak == 3, "Restart is not a loss");
+                                    let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                    self.do_move(m, true, true);
+                                    assert!(self.prog.stats(k).played == played && self.game_in_progress(k), "still one game");
+                                    // the same for today's challenges: Klondike's doesn't stand in Pyramid's way
+                                    let today = self.prog.challenges(&crate::app::today().key());
+                                    let goal = |g| today.iter().find(|o| o.game == g).unwrap().clone();
+                                    self.prog.stats.entry(k).or_default().streak = 3;
+                                    let mut left = vec![];
+                                    for g in [k, y] {
+                                        self.go_home();
+                                        deal(self, Act::Obj(goal(g)));
+                                        let m = self.play.as_ref().unwrap().game.hint().unwrap();
+                                        self.do_move(m, true, true);
+                                        left.push(board(self));
+                                    }
+                                    for (g, b) in [k, y].into_iter().zip(&left) {
+                                        self.go_home();
+                                        self.apply(Act::Obj(goal(g)));
+                                        assert!(self.modal.is_none() && board(self) == *b, "each challenge is as it was left");
+                                    }
+                                    assert!(self.prog.stats(k).streak == 3 && self.prog.stats(y).streak == 3, "no challenge counts as a loss");
+                                    assert!(self.prog.saved_games.len() == 2 && self.prog.saved_goals.len() == 2, "all four are kept");
+                                    // nothing of a game left behind opens over the home screen
                                     self.go_home();
+                                    self.events.clear();
+                                    self.later(-1.0, Event::Stuck);
+                                    self.later(-1.0, Event::AutoStep);
+                                    let b = board(self);
+                                    self.run_events();
+                                    assert!(self.modal.is_none() && board(self) == b, "the game left behind stays quiet");
                                     self.lobby_sel = 1;
                                     println!("switch check passed");
                                 }
-                                // Retry on the first board, then on the second
+                                // Restart on the first board, then on the second
                                 "retry" => {
                                     let p = self.play.as_ref().unwrap();
-                                    let (start, m) = (format!("{:?}", p.initial), p.game.hint().unwrap());
+                                    let (start, m, k) = (format!("{:?}", p.initial), p.game.hint().unwrap(), p.kind());
+                                    self.prog.stats.entry(k).or_default().streak = 3; // (a loss ends a streak)
+                                    let played = self.prog.stats(k).played;
                                     self.do_move(m, true, true);
                                     assert!(!self.play.as_ref().unwrap().history.is_empty(), "a move was made");
                                     self.apply(crate::screens::Act::Restart);
                                     let p = self.play.as_mut().unwrap();
-                                    assert!(p.history.is_empty() && p.boards == 2 && p.obj.is_some() && format!("{:?}", p.game) == start, "Retry deals the same first board");
+                                    assert!(p.history.is_empty() && p.boards == 2 && p.obj.is_some() && format!("{:?}", p.game) == start, "Restart deals the same first board");
                                     (p.round, p.carry) = (2, 500);
+                                    self.do_move(m, true, true);
+                                    assert!(self.prog.stats(k).played == played + 1, "one game, however often it is restarted");
                                     self.naming = start;
                                     self.apply(crate::screens::Act::Restart);
+                                    assert!(self.prog.stats(k).played == played && self.prog.stats(k).streak == 3, "restarting is never a loss");
                                 }
                                 // the win card pattern on its own (TSTRIO_CELEBRATION picks which)
                                 "celebrate" | "celebrate-exit" => self.celebrate(),
@@ -1038,6 +1081,7 @@ impl App {
                                 "klondike-options" => self.prog.settings.k_solver = true,
                                 "stuck" => self.open_modal(Modal::Stuck),
                                 // blunder into a dead end, then let the Solver ask to go back
+                                "daily-stuck" => self.open_modal(Modal::Stuck),
                                 "rescue" | "stuck-rescue" => {
                                     for _ in 0..400 {
                                         let p = self.play.as_ref().unwrap();

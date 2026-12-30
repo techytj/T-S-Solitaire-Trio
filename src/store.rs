@@ -234,13 +234,20 @@ pub fn load(slot: usize) -> Progress {
         if let Ok(s) = serde_json::from_value::<Saved>(v.clone()) {
             if s.daily.is_none() {
                 p.saved_games.entry(s.game.kind()).or_insert(v);
-            } else if p.saved_obj.is_none() {
-                p.saved_obj = Some(v);
+            } else {
+                p.saved_goals.entry(s.game.kind()).or_insert(v);
             }
+        }
+    }
+    // the same for the one daily challenge or event stage
+    if let Some(v) = p.saved_obj.take() {
+        if let Ok(s) = serde_json::from_value::<Saved>(v.clone()) {
+            p.saved_goals.entry(s.game.kind()).or_insert(v);
         }
     }
     // (one that can't be read couldn't be continued either)
     p.saved_games.retain(|_, v| serde_json::from_value::<Saved>(v.clone()).is_ok());
+    p.saved_goals.retain(|_, v| serde_json::from_value::<Saved>(v.clone()).is_ok());
     p
 }
 
@@ -269,13 +276,16 @@ pub fn set_saved(p: &mut Progress, k: GameKind, s: Option<&Saved>) {
     };
 }
 
-/// The daily challenge or event stage in progress (its own slot).
-pub fn saved_obj(p: &Progress) -> Option<Saved> {
-    p.saved_obj.clone().and_then(|v| serde_json::from_value(v).ok())
+/// The daily challenge or event stage in progress in game `k` (kept apart from free play).
+pub fn saved_goal(p: &Progress, k: GameKind) -> Option<Saved> {
+    p.saved_goals.get(&k).cloned().and_then(|v| serde_json::from_value(v).ok())
 }
 
-pub fn set_saved_obj(p: &mut Progress, s: Option<&Saved>) {
-    p.saved_obj = s.and_then(|s| serde_json::to_value(s).ok());
+pub fn set_saved_goal(p: &mut Progress, k: GameKind, s: Option<&Saved>) {
+    match s.and_then(|s| serde_json::to_value(s).ok()) {
+        Some(v) => p.saved_goals.insert(k, v),
+        None => p.saved_goals.remove(&k),
+    };
 }
 
 #[cfg(test)]
@@ -326,6 +336,13 @@ mod tests {
         let p = load(0);
         assert!(p.saved.is_none() && saved_game(&p, GameKind::Klondike).is_none());
         assert!(saved_game(&p, GameKind::Pyramid).is_some_and(|s| s.started && s.elapsed == 12.0));
+        // and so does the one daily challenge or event stage
+        let (game, _) = Game::new(GameKind::Klondike, 7, tstrio_core::Difficulty::Easy);
+        let old = serde_json::json!({ "game": game, "elapsed": 5.0, "daily": "c:2026-12-29:0", "started": true });
+        save(0, &Progress { saved_obj: Some(old), ..named("Ann") });
+        let p = load(0);
+        assert!(p.saved_obj.is_none() && p.saved_games.is_empty() && saved_goal(&p, GameKind::Pyramid).is_none());
+        assert!(saved_goal(&p, GameKind::Klondike).is_some_and(|s| s.elapsed == 5.0 && s.daily.is_some()));
 
         std::env::remove_var("TSTRIO_DATA_DIR");
         let _ = std::fs::remove_dir_all(&dir);

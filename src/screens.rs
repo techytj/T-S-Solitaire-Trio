@@ -49,7 +49,6 @@ pub(crate) enum Act {
     /// web: put the game on the device
     Install,
     Undo,
-    UndoAll,
     Hint,
     ToggleSolver,
     /// go back to where the game can be won (true: with the Solver on)
@@ -88,7 +87,7 @@ impl App {
     pub(crate) fn apply(&mut self, a: Act) {
         match a {
             Act::Play(k, d) if self.game_in_progress(k) => self.open_modal(Modal::ConfirmNew(NewChoice::Play(k, d))),
-            Act::Obj(o) if self.other_obj_in_progress(&o).is_some() => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
+            Act::Obj(o) if self.other_goal_in_progress(&o) => self.open_modal(Modal::ConfirmNew(NewChoice::Obj(o))),
             Act::Play(k, d) | Act::PlayNow(k, d) => self.new_game(k, d, None),
             Act::Obj(o) | Act::ObjNow(o) => self.start_objective(o),
             Act::Restart => self.restart(),
@@ -102,7 +101,6 @@ impl App {
             Act::Open(m) => self.open_modal(m),
             Act::Install => crate::web::install(),
             Act::Undo => self.undo(),
-            Act::UndoAll => self.undo_all(),
             Act::Hint => self.hint(),
             Act::ToggleSolver => self.toggle_solver(),
             Act::Rescue(guide) => self.rescue(guide),
@@ -148,7 +146,7 @@ impl App {
         let time = fmt_time(p.elapsed(self.now));
         let moves = p.game.moves().to_string();
         let can_undo = !p.history.is_empty() && !p.finished;
-        let can_undo_all = p.can_undo_all();
+        let can_restart = p.can_restart();
         let finished = p.finished;
         let solver_on = self.solver_on();
         let (slabel, sstate) = self.solver_label();
@@ -277,16 +275,17 @@ impl App {
         let guided = self.guided();
         // (there is no other deal to pick there either: the first button starts the same
         // one over, unless its goal has just been met)
-        let retry = self.play.as_ref().is_some_and(|p| !p.finished || p.obj.as_ref().is_some_and(|o| !self.objective_done(o)));
+        let again = self.play.as_ref().is_some_and(|p| !p.finished || p.obj.as_ref().is_some_and(|o| !self.objective_done(o)));
         let items: [(usize, Icon, &str, bool); 6] = [
-            if guided { (0, Icon::Add, "New", true) } else { (0, Icon::Recycle, "Retry", retry) },
+            if guided { (0, Icon::Add, "New", true) } else { (0, Icon::Recycle, "Restart", again) },
             (1, Icon::Key, &slabel, true),
             (2, Icon::Hint, "Hint", !finished),
-            (3, Icon::UndoAll, "Undo all", can_undo_all),
+            (3, Icon::Recycle, "Restart", can_restart),
             (4, Icon::Undo, "Undo", can_undo),
             (5, Icon::Dots, "More", true),
         ];
-        let items: Vec<_> = items.into_iter().filter(|it| guided || !matches!(it.0, 1 | 2)).collect();
+        // (so no Restart as well)
+        let items: Vec<_> = items.into_iter().filter(|it| guided || !matches!(it.0, 1..=3)).collect();
         let dw = (w - 2.0 * gap).min(items.len() as f32 * 98.0 + 12.0);
         let n = items.len() as f32;
         let dock = if rail > 0.0 {
@@ -316,7 +315,7 @@ impl App {
                 self.ui.rrect(pill.x, pill.y, pill.w, pill.h, 15.0, Color::new(1.0, 1.0, 1.0, 0.09));
             }
             // a hairline between the groups
-            if at > 0 && matches!(i, 3 | 5) {
+            if at > 0 && (matches!(i, 3 | 5) || i == 4 && !guided) {
                 let c = Color::new(1.0, 1.0, 1.0, 0.13);
                 if rail > 0.0 {
                     self.ui.rect(r.x + 18.0, r.y, r.w - 36.0, 1.0, c);
@@ -341,7 +340,7 @@ impl App {
                     1 if sstate == SolverState::Lost => Act::Open(Modal::Rescue),
                     1 => Act::ToggleSolver,
                     2 => Act::Hint,
-                    3 => Act::UndoAll,
+                    3 => Act::Restart,
                     4 => Act::Undo,
                     _ => Act::Open(Modal::Menu { in_game: true }),
                 });
@@ -426,7 +425,7 @@ impl App {
             Some(Outlook::Good) => 1.0,
             _ => 0.0,
         };
-        let (r, close) = self.dialog("No more moves", if low { 600.0 } else { 460.0 }, if self.guided() { (if low { 280.0 } else { 336.0 }) + 56.0 * top_rows } else { 290.0 }, true);
+        let (r, close) = self.dialog("No more moves", if low { 600.0 } else { 460.0 }, if self.guided() { 280.0 + 56.0 * top_rows } else { 290.0 }, true);
         let mut keep = !close;
         if !self.guided() {
             let text = "There are no plays left here. Undo a few moves, or start this deal again: every daily deal is proven to reach its goal.";
@@ -437,14 +436,10 @@ impl App {
                 *act = Some(Act::Undo);
                 keep = false;
             }
-            if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Undo all", Some(Icon::UndoAll), Style::Glass) {
-                *act = Some(Act::UndoAll);
-                keep = false;
-            }
-            if self.ui.button(Rect::new(r.x, by + 56.0, bw, 46.0), self.restart_word(), Some(Icon::Recycle), Style::Glass) {
+            if self.ui.button(Rect::new(r.x + bw + 10.0, by, bw, 46.0), "Restart", Some(Icon::Recycle), Style::Glass) {
                 *act = Some(Act::Restart);
             }
-            if self.ui.button(Rect::new(r.x + bw + 10.0, by + 56.0, bw, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
+            if self.ui.button(Rect::new(r.x, by + 56.0, r.w, 46.0), "Home", Some(Icon::Grid), Style::Glass) {
                 *act = Some(Act::Home);
             }
             return keep;
@@ -458,7 +453,7 @@ impl App {
         };
         self.ui.text_wrap(&text, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
         let bw = (r.w - 10.0) / 2.0;
-        let mut by = r.bottom() - if low { 102.0 } else { 158.0 } - 56.0 * top_rows;
+        let mut by = r.bottom() - 102.0 - 56.0 * top_rows;
         match back {
             Some(n) => {
                 let (one, two) = if low {
@@ -486,30 +481,23 @@ impl App {
             }
         }
         by += 56.0 * top_rows;
-        // Undo, Undo all, Restart, New game, Home: two to a row, or three when low
+        // Undo, Restart, New game, Home: two to a row
         let cell = |i: usize| {
-            let n = if low { [3.0, 2.0][(i > 2) as usize] } else if i == 4 { 1.0 } else { 2.0 };
-            let (row, col) = if low { (i / 3, i % 3) } else { (i / 2, i % 2) };
-            let cw = (r.w - 10.0 * (n - 1.0)) / n;
-            Rect::new(r.x + col as f32 * (cw + 10.0), by + row as f32 * 56.0, cw, 46.0)
+            Rect::new(r.x + (i % 2) as f32 * (bw + 10.0), by + (i / 2) as f32 * 56.0, bw, 46.0)
         };
         if self.ui.button(cell(0), "Undo", Some(Icon::Undo), Style::Glass) {
             *act = Some(Act::Undo);
             keep = false;
         }
-        if self.ui.button(cell(1), "Undo all", Some(Icon::UndoAll), Style::Glass) {
-            *act = Some(Act::UndoAll);
-            keep = false;
-        }
-        if self.ui.button(cell(2), "Restart", Some(Icon::Recycle), Style::Glass) {
+        if self.ui.button(cell(1), "Restart", Some(Icon::Recycle), Style::Glass) {
             *act = Some(Act::Restart);
         }
-        if self.ui.button(cell(3), "New game", None, Style::Glass) {
+        if self.ui.button(cell(2), "New game", None, Style::Glass) {
             let k = self.play.as_ref().map_or(GameKind::Klondike, |p| p.kind());
             // no moves are left, so there is nothing to lose: no need to ask
             *act = Some(Act::PlayNow(k, self.prog.difficulty(k)));
         }
-        if self.ui.button(cell(4), "Home", Some(Icon::Grid), Style::Glass) {
+        if self.ui.button(cell(3), "Home", Some(Icon::Grid), Style::Glass) {
             *act = Some(Act::Home);
         }
         keep
@@ -613,8 +601,8 @@ impl App {
             Modal::Rescue => keep &= self.rescue_body(&mut act),
             Modal::ConfirmNew(choice) => {
                 let cur = match choice {
-                    NewChoice::Play(k, _) => Some(*k),
-                    NewChoice::Obj(o) => self.other_obj_in_progress(o),
+                    NewChoice::Play(k, _) => *k,
+                    NewChoice::Obj(o) => o.game,
                 };
                 let (r, close) = self.dialog("Leave this game?", 460.0, 250.0, true);
                 keep &= !close;
@@ -624,7 +612,7 @@ impl App {
                 };
                 let msg = format!(
                     "Your {} game is still in progress. Starting {what} ends it, and it counts as a loss in your stats.",
-                    cur.map_or("current", |k| k.name())
+                    cur.name()
                 );
                 self.ui.text_wrap(&msg, r.x, r.y, r.w, 14.5, 22.0, Weight::Regular, MUTED);
                 let bw = (r.w - 10.0) / 2.0;
@@ -1438,7 +1426,7 @@ impl App {
             }
         } else if info.missed {
             // the board is clear but the goal wasn't met: have another go at it
-            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Retry", Some(Icon::Recycle), Style::Gold) {
+            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Restart", Some(Icon::Recycle), Style::Gold) {
                 *act = Some(Act::Restart);
             }
         } else if let (Some(d), false) = (info.challenge_day, info.can_next) {
