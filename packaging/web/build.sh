@@ -8,6 +8,7 @@ cd "$(dirname "$0")/../.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 OUT=target/web
 ZIP=release/TS-Solitaire-Trio-$VERSION-web.zip
+[ -z "${TSTRIO_DEVICE_ONLY:-}" ] || ZIP=target/web-device-only.zip
 MQ=$(cargo metadata --format-version 1 | python3 -c 'import json,sys; print([p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"]=="macroquad"][0])')
 
 rustup target add wasm32-unknown-unknown >/dev/null 2>&1 || true
@@ -24,6 +25,10 @@ else
 fi
 cp "$(dirname "$MQ")/js/mq_js_bundle.js" "$OUT/"
 cp packaging/web/{index.html,tstrio.js,backup.js,worker.js,manifest.webmanifest} "$OUT/"
+# (for a public site, TSTRIO_DEVICE_ONLY=1: progress never leaves the player's device)
+if [ -n "${TSTRIO_DEVICE_ONLY:-}" ]; then
+  echo 'window.tstrioBackup = { restoring: false, on: () => false, changed() {}, async welcome() {}, async choose() {} };' > "$OUT/backup.js"
+fi
 # (a build that is only on your own server: TSTRIO_INSTALL_VERSION= the newest release on GitHub)
 sed "s/@VERSION@/${TSTRIO_INSTALL_VERSION:-$VERSION}/g" packaging/web/install.js > "$OUT/install.js"
 cp assets/icons/tstrio.svg "$OUT/icon.svg"

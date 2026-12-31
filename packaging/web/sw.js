@@ -5,10 +5,11 @@ const FILES = @FILES@;
 let away = false; // the page came from the saved copy: take the rest from there too
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  // (only this game's own old copies: other games may live at the same address)
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("tstrio-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 async function answer(req) {
-  const kept = await caches.match(req, { ignoreSearch: true });
+  const kept = await caches.match(req, { ignoreSearch: true, cacheName: CACHE });
   const page = req.mode === "navigate";
   if (page) away = false;
   if (away && kept) return kept;
