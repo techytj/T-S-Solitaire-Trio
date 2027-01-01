@@ -220,8 +220,9 @@ pub struct WinInfo {
     /// it was the last of the day's challenges, or of its event
     pub grand: Option<crate::grand::Grand>,
     pub xp: u64,
-    /// a daily challenge or event stage was cleared without meeting its goal
-    pub missed: bool,
+    /// a daily challenge or event stage was cleared without meeting its goal:
+    /// the goal, and what was missing
+    pub missed: Option<(String, String)>,
     /// the game's own level, when this win raised it
     pub game_level_up: Option<u32>,
     pub best: bool,
@@ -1709,14 +1710,23 @@ impl App {
             store::save(self.slot, &self.prog);
         }
         if won {
-            self.sfx(Sfx::Win);
-            self.celebrate();
             let can_next = kind != GameKind::Klondike && !set_done && !goal;
-            let missed = !can_next && self.play.as_ref().unwrap().obj.as_ref().is_some_and(|o| !self.objective_done(o));
+            let missed = self.play.as_ref().unwrap().obj.as_ref().filter(|o| !can_next && !self.objective_done(o)).map(|o| {
+                let why = o.target.shortfall(&self.finish_ctx(true, secs, total, base)).unwrap_or_default();
+                (o.text.to_string(), why)
+            });
+            // a cleared board that missed its goal is no win for the challenge: no fanfare
+            let fanfare = missed.is_none();
+            if fanfare {
+                self.sfx(Sfx::Win);
+                self.celebrate();
+            } else {
+                self.sfx(Sfx::Lose);
+            }
             let info = WinInfo { kind, difficulty, secs, base, bonus, moves, unlocked, obj_done, event_done, grand, xp, missed, game_level_up, best: carry + total > prev_best, round, carry, boards, can_next, goal, next_stage, challenge_day };
             // the results open as the last cards leave the screen
             let show_at = CELEBRATE_FORM + CELEBRATE_HOLD + CELEBRATE_EXIT_SPREAD + CELEBRATE_EXIT_DUR * 0.6;
-            self.later(if self.prog.settings.reduce_motion { 0.4 } else { show_at }, Event::Win(info));
+            self.later(if self.prog.settings.reduce_motion { 0.4 } else if fanfare { show_at } else { 0.8 }, Event::Win(info));
         }
     }
 

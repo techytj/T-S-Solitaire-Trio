@@ -621,13 +621,14 @@ impl App {
             }
             Modal::Win(info) => {
                 let title = match info.kind {
+                    _ if info.missed.is_some() => "Challenge not completed",
                     _ if info.goal => "Challenge complete!",
                     GameKind::Klondike => "Solved!",
                     GameKind::Pyramid => "Pyramid cleared!",
                     GameKind::Tripeaks => "All peaks cleared!",
                 };
                 let rewards = info.unlocked.len().min(4) + [info.game_level_up.is_some(), info.obj_done.is_some(), info.event_done.is_some()].iter().filter(|&&b| b).count();
-                let (r, _) = self.dialog(title, 480.0, 418.0 + rewards as f32 * 42.0, false);
+                let (r, _) = self.dialog(title, 480.0, if info.missed.is_some() { 400.0 } else { 418.0 } + rewards as f32 * 42.0, false);
                 self.win_body(r, info, &mut act);
             }
             Modal::Stuck => keep &= self.stuck_body(&mut act),
@@ -1428,20 +1429,41 @@ impl App {
             format!("{} · {}", info.kind.name(), info.difficulty.label())
         };
         self.ui.text(&sub, r.x, y - 6.0, 14.0, Weight::Regular, MUTED);
-        // the total, counted up, over what it is made of
-        y += 22.0;
-        let t = if self.prog.settings.reduce_motion || self.script.is_some() { 1.0 } else { ((self.now - self.modal_t - 0.15) / 0.8).clamp(0.0, 1.0) };
-        let total = (info.carry + info.base + info.bonus) as f64 * (1.0 - (1.0 - t).powi(3));
-        let cx = r.center().x;
-        self.ui.text_c(&fmt_num(total.round() as i64), cx, y, 46.0, Weight::Semi, GILT2);
-        y += 56.0;
-        let under = match (info.best, info.carry > 0) {
-            (true, _) => "New best score".to_string(),
-            (_, true) => format!("Total, with {} from earlier boards", fmt_num(info.carry as i64)),
-            _ => "Total score".to_string(),
-        };
-        self.ui.text_c(&under, cx, y, 13.0, if info.best { Weight::Semi } else { Weight::Medium }, if info.best { GILT2 } else { MUTED });
-        y += 30.0;
+        if let Some((goal, why)) = &info.missed {
+            // the goal and how close it came, where a win shows its total
+            y += 20.0;
+            let (tx, tw) = (r.x + 46.0, r.w - 60.0);
+            // (how close it came takes a second line on a narrow phone)
+            let near = self.fit_lines(why, tw, 13.5, Weight::Medium, 2);
+            let extra = (near.len().max(1) - 1) as f32 * 19.0;
+            let q = Rect::new(r.x, y, r.w, 76.0 + extra);
+            let red = Color::new(1.0, 0.50, 0.45, 1.0);
+            self.ui.rrect(q.x, q.y, q.w, q.h, 16.0, with_alpha(red, 0.12));
+            self.ui.rrect_line(q.x, q.y, q.w, q.h, 16.0, 1.0, with_alpha(red, 0.45));
+            self.ui.icon(Icon::Close, q.x + 14.0, q.y + 14.0, 20.0, red);
+            let fit1 = |s: &str, sizes: [f32; 3], wt| sizes.into_iter().find(|&z| self.ui.measure(s, z, wt) <= tw).unwrap_or(sizes[2]);
+            let z = fit1(goal, [16.0, 14.5, 12.5], Weight::Semi);
+            self.ui.text(goal, tx, q.y + 14.0, z, Weight::Semi, TEXT);
+            for (i, l) in near.iter().enumerate() {
+                self.ui.text(l, tx, q.y + 42.0 + i as f32 * 19.0, 13.5, Weight::Medium, red);
+            }
+            y += 88.0 + extra;
+        } else {
+            // the total, counted up, over what it is made of
+            y += 22.0;
+            let t = if self.prog.settings.reduce_motion || self.script.is_some() { 1.0 } else { ((self.now - self.modal_t - 0.15) / 0.8).clamp(0.0, 1.0) };
+            let total = (info.carry + info.base + info.bonus) as f64 * (1.0 - (1.0 - t).powi(3));
+            let cx = r.center().x;
+            self.ui.text_c(&fmt_num(total.round() as i64), cx, y, 46.0, Weight::Semi, GILT2);
+            y += 56.0;
+            let under = match (info.best, info.carry > 0) {
+                (true, _) => "New best score".to_string(),
+                (_, true) => format!("Total, with {} from earlier boards", fmt_num(info.carry as i64)),
+                _ => "Total score".to_string(),
+            };
+            self.ui.text_c(&under, cx, y, 13.0, if info.best { Weight::Semi } else { Weight::Medium }, if info.best { GILT2 } else { MUTED });
+            y += 30.0;
+        }
         let cells = [
             ("Score", fmt_num(info.base as i64)),
             ("Time bonus", format!("+{}", fmt_num(info.bonus as i64))),
@@ -1467,13 +1489,16 @@ impl App {
         } else {
             format!("+{} XP", fmt_num(info.xp as i64))
         };
-        let gl = self.prog.game_level(info.kind);
-        let accent = rgba(crate::lobby::ACCENT[kind_index(info.kind)], 1.0);
-        let line = self.fit(&line, r.w * 0.5, 14.0);
-        self.ui.text(&line, r.x, y, 14.0, Weight::Semi, GILT2);
-        let lt = self.fit(&format!("Level {} · {}", gl.level, season::game_level_title(info.kind, gl.level)), r.w * 0.48, 13.0);
-        self.ui.text_r(&lt, r.right(), y + 1.0, 13.0, Weight::Medium, accent);
-        self.bar(r.x, y + 24.0, r.w, gl.into as f32 / gl.need.max(1) as f32, accent);
+        // (a sideways phone has no height for it: the buttons come first)
+        if y + 30.0 <= r.bottom() - 48.0 {
+            let gl = self.prog.game_level(info.kind);
+            let accent = rgba(crate::lobby::ACCENT[kind_index(info.kind)], 1.0);
+            let line = self.fit(&line, r.w * 0.5, 14.0);
+            self.ui.text(&line, r.x, y, 14.0, Weight::Semi, GILT2);
+            let lt = self.fit(&format!("Level {} · {}", gl.level, season::game_level_title(info.kind, gl.level)), r.w * 0.48, 13.0);
+            self.ui.text_r(&lt, r.right(), y + 1.0, 13.0, Weight::Medium, accent);
+            self.bar(r.x, y + 24.0, r.w, gl.into as f32 / gl.need.max(1) as f32, accent);
+        }
         y += 44.0;
         let mut rewards: Vec<(Icon, String)> = vec![];
         if let Some(l) = info.game_level_up {
@@ -1511,9 +1536,9 @@ impl App {
             if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), &format!("Play stage {n}"), Some(Icon::Play), Style::Gold) {
                 *act = Some(Act::ObjNow(o.clone()));
             }
-        } else if info.missed {
+        } else if info.missed.is_some() {
             // the board is clear but the goal wasn't met: have another go at it
-            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Restart", Some(Icon::Recycle), Style::Gold) {
+            if self.ui.button(Rect::new(r.x + bw + 12.0, by, bw, 48.0), "Try again", Some(Icon::Recycle), Style::Gold) {
                 *act = Some(Act::Restart);
             }
         } else if let (Some(d), false) = (info.challenge_day, info.can_next) {

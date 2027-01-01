@@ -788,7 +788,7 @@ impl App {
                         }
                         let kind = match scene.as_str() {
                             "pyramid" | "pair" | "pyramid-win" | "pyramid-mid" | "newgame-pyramid" | "pyramid-boards" => Some(GameKind::Pyramid),
-                            "tripeaks" | "tripeaks-win" => Some(GameKind::Tripeaks),
+                            "tripeaks" | "tripeaks-win" | "missed" => Some(GameKind::Tripeaks),
                             "klondike" | "choices" | "grand-day" | "grand-event" | "more" | "rescue" | "stuck-rescue" | "win" | "stuck" | "newgame" | "newgame-modes" | "confirmnew" | "klondike-mid" | "finish" | "finish-win" | "drag" | "switch" | "celebrate" | "celebrate-exit" => Some(GameKind::Klondike),
                             "solver-win" => Some(GameKind::Klondike),
                             "klondike-options" => {
@@ -944,6 +944,20 @@ impl App {
                                     let p = self.play.as_mut().unwrap();
                                     (p.obj, p.started, p.elapsed_base) = (Some(o), true, 154.0);
                                     self.finish(true);
+                                }
+                                // the board is cleared, but the last event stage's goal is not met
+                                "missed" => {
+                                    let day = self.today.key();
+                                    let mut o = self.prog.event(&day).stages[2].clone();
+                                    o.game = GameKind::Tripeaks;
+                                    o.target = tstrio_core::season::Target { streak: Some(60), ..Default::default() };
+                                    o.text = "Make a streak of 60 cards";
+                                    let sol = self.play.as_ref().unwrap().game.solve(200_000).unwrap_or_default();
+                                    let p = self.play.as_mut().unwrap();
+                                    for m in &sol { p.game.apply(m); }
+                                    (p.obj, p.started, p.elapsed_base) = (Some(o), true, 154.0);
+                                    self.dirty = true;
+                                    self.later(0.1, Event::Finish);
                                 }
                                 "win" | "solver-win" | "pyramid-win" | "tripeaks-win" => {
                                     if scene == "solver-win" {
@@ -1237,12 +1251,19 @@ impl App {
                         // (TSTRIO_GRAND_AT: how far into the celebration)
                         let at = std::env::var("TSTRIO_GRAND_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0);
                         if matches!(self.modal, Some(Modal::Grand(_))) { self.modal_t - t + at } else { 30.0 }
-                    } else if scene.ends_with("win") { 4.3 } else if scene == "celebrate" { 2.0 } else if scene == "retry" { 3.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
+                    } else if scene.ends_with("win") { 4.3 } else if scene == "missed" { 2.5 } else if scene == "celebrate" { 2.0 } else if scene == "retry" { 3.0 } else if scene == "celebrate-exit" { 2.85 } else { 1.0 } => {
                         save_png(&out);
                         println!("saved {out}");
                         if scene.starts_with("grand") && !matches!(self.modal, Some(Modal::Grand(_))) {
                             println!("the celebration did not open: FAILED");
                             self.exit_code = 1;
+                        }
+                        if scene == "missed" {
+                            let ok = matches!(&self.modal, Some(Modal::Win(i)) if i.missed.is_some() && i.obj_done.is_none()) && self.celebrating_until == 0.0;
+                            println!("missed goal: {}", if ok { "ok" } else { "FAILED" });
+                            if !ok {
+                                self.exit_code = 1;
+                            }
                         }
                         if scene == "retry" {
                             let p = self.play.as_ref().unwrap();

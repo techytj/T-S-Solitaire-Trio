@@ -183,6 +183,37 @@ impl Target {
             && self.cards.is_none_or(|g| card_count(g, &f.cleared) >= g.count as usize)
             && self.boards.is_none_or(|b| f.round >= b as u32)
     }
+    /// What kept a finished game from meeting the target, in plain words
+    /// (the first thing missed); None when it was met.
+    pub fn shortfall(&self, f: &Finish) -> Option<String> {
+        if self.met(f) {
+            return None;
+        }
+        let clock = |s: u32| format!("{}:{:02}", s / 60, s % 60);
+        let cards = |n: usize| format!("{n} {}", if n == 1 { "card" } else { "cards" });
+        if let Some(s) = self.streak.filter(|&s| f.best_streak < s) {
+            return Some(format!("Your longest streak was {}. You needed {s}.", cards(f.best_streak as usize)));
+        }
+        if let Some(p) = self.peaks.filter(|&p| f.peaks_cleared < p) {
+            return Some(format!("You cleared {} of {p} peaks.", f.peaks_cleared));
+        }
+        if let Some(g) = self.cards.filter(|&g| card_count(g, &f.cleared) < g.count as usize) {
+            return Some(format!("You cleared {} of the {} cards needed.", card_count(g, &f.cleared), g.count));
+        }
+        if let Some(s) = self.reach_score.max(self.min_score).filter(|&s| f.final_score < s) {
+            return Some(format!("You scored {}. You needed {s}.", f.final_score));
+        }
+        if self.no_undo && f.used_undo {
+            return Some("Undo was used, and this goal doesn't allow it.".to_string());
+        }
+        if let Some(t) = self.time.filter(|&t| f.seconds > t) {
+            return Some(format!("You took {}. The limit was {}.", clock(f.seconds), clock(t)));
+        }
+        if let Some(m) = self.max_moves.filter(|&m| f.moves > m) {
+            return Some(format!("You made {} moves. The limit was {m}.", f.moves));
+        }
+        Some("The goal wasn't reached this time.".to_string())
+    }
 }
 
 /// Cards in `cleared` that a Card Challenge counts.
@@ -863,6 +894,20 @@ mod challenge_type_tests {
             draw3: false,
             cleared: vec![],
         }
+    }
+
+    #[test]
+    fn a_missed_goal_says_what_was_missing() {
+        let six = Target { streak: Some(6), ..t() };
+        let mut f = fin(true);
+        f.best_streak = 4;
+        assert_eq!(six.shortfall(&f).unwrap(), "Your longest streak was 4 cards. You needed 6.");
+        f.best_streak = 6;
+        assert_eq!(six.shortfall(&f), None);
+        let quick = Target { time: Some(90), ..WIN };
+        assert_eq!(quick.shortfall(&f).unwrap(), "You took 1:40. The limit was 1:30.");
+        f.used_undo = true;
+        assert!(Target { no_undo: true, ..WIN }.shortfall(&f).unwrap().contains("Undo"));
     }
 
     #[test]
